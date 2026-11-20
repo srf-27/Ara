@@ -25,6 +25,54 @@ const PUBLIC_STUN: &[&str] = &["stun.qq.com:3478", "stun.miwifi.com:3478"];
 mod tests {
     use super::*;
 
+    fn created_cfg() -> ResolvedConfig {
+        ResolvedConfig {
+            network: String::new(),
+            secret: String::new(),
+            server_host: "127.0.0.1".into(),
+            server_port: 23947,
+            local_port: 0,
+            tcp_port: 0,
+            identity_path: None,
+            room_code: String::new(),
+            room_password: "pw".into(),
+            access_token: String::new(),
+            server_pub: String::new(),
+            server_cert_pem: String::new(),
+            nickname: String::new(),
+            create_room: true,
+            direct_peer_addr: None,
+            direct_peer_key: String::new(),
+            direct_peer_vip: None,
+            direct_vip: None,
+        }
+    }
+
+    #[test]
+    fn reconnect_rejoins_created_room() {
+        let mut cfg = created_cfg();
+        let snapshot = RoomSnapshot {
+            room_code: "ABC123".into(),
+            ..Default::default()
+        };
+        let (tx, _rx) = oneshot::channel::<Ipv4Addr>();
+        reuse_created_room(&mut cfg, &Some(tx), &snapshot);
+        assert!(cfg.create_room);
+
+        let (tx, _rx) = oneshot::channel::<Ipv4Addr>();
+        drop(tx);
+        let assigned: Option<oneshot::Sender<Ipv4Addr>> = None;
+        reuse_created_room(&mut cfg, &assigned, &snapshot);
+        assert!(!cfg.create_room);
+        assert_eq!(cfg.room_code, "ABC123");
+
+        let mut join = created_cfg();
+        join.create_room = false;
+        join.room_code = "JOINME".into();
+        reuse_created_room(&mut join, &assigned, &snapshot);
+        assert_eq!(join.room_code, "JOINME");
+    }
+
     #[test]
     fn own_public_key_is_stable() {
         let dir = std::env::temp_dir().join(format!("ara-id-test-{}", std::process::id()));
@@ -94,12 +142,13 @@ pub enum UiEvent {
     Welcome { virtual_ip: Ipv4Addr, room_code: String },
     Peers(Vec<PeerInfo>),
     Kicked(String),
-    Status(String),
+    DirectBound(u16),
+    DirectPeer(bool),
 }
 
 /// Run the client forever (reconnecting), until a fatal error.
 pub async fn run(
-    cfg: ResolvedConfig,
+    mut cfg: ResolvedConfig,
     ip_out: mpsc::Receiver<Vec<u8>>,
     ip_in: mpsc::Sender<Vec<u8>>,
     assigned: oneshot::Sender<Ipv4Addr>,
@@ -151,6 +200,7 @@ pub async fn run(
             &events,
         )
         .await;
+        reuse_created_room(&mut cfg, &assigned, &snapshot);
         // Persist the last known room/VIP/member table on every disconnect or
         // explicit exit, before the reconnect backoff.
         let _ = crate::room_state::save(&snapshot);
@@ -168,6 +218,17 @@ pub async fn run(
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn reuse_created_room(
+    cfg: &mut ResolvedConfig,
+    assigned: &Option<oneshot::Sender<Ipv4Addr>>,
+    snapshot: &RoomSnapshot,
+) {
+    if cfg.create_room && assigned.is_none() && !snapshot.room_code.is_empty() {
+        cfg.create_room = false;
+        cfg.room_code = snapshot.room_code.clone();
     }
 }
 
@@ -263,16 +324,18 @@ pub async fn run_direct(
         anyhow::bail!("missing --peer-key (peer public key)");
     }
     let socket = Arc::new(bind_udp(cfg.local_port).context("bind local UDP")?);
+    let local_port = socket.local_addr()?.port();
+    if let Some(tx) = &events {
+        let _ = tx.send(UiEvent::DirectBound(local_port));
+    }
+    tracing::info!("Offline UDP listening on local port {local_port}; share a reachable IP and this port");
+    crate::engine::decode_key(&cfg.direct_peer_key)?;
     let secret = load_or_create_secret(cfg.identity_path.as_deref());
     let (cmd_tx, cmd_rx) = mpsc::channel(256);
     let (relay_tx, mut relay_rx) = mpsc::channel::<Vec<u8>>(256);
-    let engine = Engine::new(socket, secret, ip_out, ip_in, relay_tx, cmd_rx, cmd_tx.clone());
-    tokio::spawn(async move {
-        let _ = engine.run().await;
-    });
-    tokio::spawn(async move {
-        while relay_rx.recv().await.is_some() {}
-    });
+    let (peer_status, mut status) = tokio::sync::watch::channel(false);
+    let engine = Engine::new(socket, secret, ip_out, ip_in, relay_tx, cmd_rx, cmd_tx.clone())
+        .observe_direct_peer(peer_status);
     cmd_tx
         .send(Command::AddPeer(PeerInfo {
             public_key: cfg.direct_peer_key.clone(),
@@ -284,15 +347,27 @@ pub async fn run_direct(
         }))
         .await?;
     let _ = assigned.send(vip);
-    if let Some(tx) = events {
+    if let Some(tx) = &events {
         let _ = tx.send(UiEvent::Welcome {
             virtual_ip: vip,
-            room_code: "direct".into(),
+            room_code: String::new(),
         });
     }
     tracing::info!("direct mode: {vip} <-> {peer_vip} at {peer_addr}");
-    loop {
-        tokio::time::sleep(Duration::from_secs(3600)).await;
+    tokio::select! {
+        result = engine.run() => result,
+        _ = async {
+            loop {
+                tokio::select! {
+                    _ = relay_rx.recv() => {}
+                    Ok(()) = status.changed() => {
+                        if let Some(tx) = &events {
+                            let _ = tx.send(UiEvent::DirectPeer(*status.borrow_and_update()));
+                        }
+                    }
+                }
+            }
+        } => Ok(()),
     }
 }
 
@@ -381,7 +456,7 @@ async fn session(
         _ => anyhow::bail!("expected text welcome"),
     };
     snapshot.virtual_ip = Some(vip);
-    if let Some(tx) = events {
+    if let Some(tx) = &events {
         let _ = tx.send(UiEvent::Welcome {
             virtual_ip: vip,
             room_code: snapshot.room_code.clone(),

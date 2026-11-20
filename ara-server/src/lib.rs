@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use ara::proto::{self, Message, PeerInfo, RoomInfo};
 use ara::{stun, OFFLINE_AFTER_SECS, VIRTUAL_PREFIX, VIRTUAL_SUBNET};
+use base64::Engine as _;
 use boringtun::x25519::StaticSecret;
 use futures_util::{SinkExt, StreamExt};
 use sha2::{Digest, Sha256};
@@ -37,17 +38,41 @@ struct Password {
     hash: String,
 }
 
+const PASSWORD_VERSION: &str = "pbkdf2-sha256-v1:";
+const PASSWORD_ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(600_000).unwrap();
+
 impl Password {
     fn new(pw: &str) -> Self {
         if pw.is_empty() {
             return Self::default();
         }
         let salt = random_hex(16);
-        Self { hash: hash_password(pw, &salt), salt }
+        let mut hash = [0u8; 32];
+        ring::pbkdf2::derive(
+            ring::pbkdf2::PBKDF2_HMAC_SHA256, PASSWORD_ROUNDS,
+            salt.as_bytes(), pw.as_bytes(), &mut hash,
+        );
+        let encoded = base64::engine::general_purpose::STANDARD.encode(hash);
+        Self { hash: format!("{PASSWORD_VERSION}{encoded}"), salt }
     }
 
-    fn verify(&self, pw: &str) -> bool {
-        self.hash.is_empty() || hash_password(pw, &self.salt) == self.hash
+    fn verify(&mut self, pw: &str) -> bool {
+        if self.hash.is_empty() {
+            return true;
+        }
+        if let Some(encoded) = self.hash.strip_prefix(PASSWORD_VERSION) {
+            return base64::engine::general_purpose::STANDARD.decode(encoded).is_ok_and(|hash| {
+                ring::pbkdf2::verify(
+                    ring::pbkdf2::PBKDF2_HMAC_SHA256, PASSWORD_ROUNDS,
+                    self.salt.as_bytes(), pw.as_bytes(), &hash,
+                ).is_ok()
+            });
+        }
+        if hash_password(pw, &self.salt) == self.hash {
+            *self = Self::new(pw);
+            return true;
+        }
+        false
     }
 }
 
@@ -447,8 +472,10 @@ pub async fn serve(
 ) -> Result<()> {
     let state = Arc::new(Mutex::new(State::new()));
     if let Some(path) = &state_path {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if let Ok(allocs) = serde_json::from_str::<Vec<Alloc>>(&text) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let allocs: Vec<Alloc> = serde_json::from_str(&text)
+                    .with_context(|| format!("read room snapshot {}", path.display()))?;
                 let mut st = state.lock().await;
                 for a in allocs {
                     st.restore(
@@ -462,6 +489,8 @@ pub async fn serve(
                     );
                 }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         }
         let access = path.with_file_name("access.json");
         state.lock().await.load_tokens(&access);
@@ -504,7 +533,8 @@ pub async fn serve(
             let mut tick = tokio::time::interval(Duration::from_secs(5));
             loop {
                 tick.tick().await;
-                for room in state.lock().await.sweep() {
+                let swept = state.lock().await.sweep();
+                for room in swept {
                     broadcast_peers(&state, &bcast, &room).await;
                 }
                 if let Some(path) = &state_path {
@@ -520,6 +550,7 @@ pub async fn serve(
                                 hit.extend(st.kick_peer(&id));
                             }
                             drop(st);
+                            save_state(&state, &state_path).await;
                             for key in hit {
                                 let _ = kick_tx.send((key, "kicked by server".into()));
                             }
@@ -594,11 +625,46 @@ where
 
 async fn save_state(state: &Arc<Mutex<State>>, path: &Option<std::path::PathBuf>) {
     if let Some(path) = path {
-        let allocs = state.lock().await.allocations();
-        if let Ok(json) = serde_json::to_string(&allocs) {
-            let _ = std::fs::write(path, json);
+        let guard = state.clone().lock_owned().await;
+        let target = path.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let result = write_snapshot(&target, &guard.allocations());
+            drop(guard);
+            result
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(path = %path.display(), "save room snapshot: {error:#}"),
+            Err(error) => tracing::error!(path = %path.display(), "room snapshot task failed: {error}"),
         }
     }
+}
+
+fn write_snapshot(path: &Path, allocations: &[Alloc]) -> Result<()> {
+    use std::io::Write;
+    let mut pending = path.as_os_str().to_os_string();
+    pending.push(format!(".{}.tmp", random_hex(8)));
+    let pending = std::path::PathBuf::from(pending);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&pending)?;
+    let result = serde_json::to_writer(&mut file, allocations)
+        .map_err(std::io::Error::other)
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| std::fs::rename(&pending, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&pending);
+    }
+    result?;
+    Ok(())
 }
 
 async fn broadcast_peers(state: &Arc<Mutex<State>>, bcast: &Bcast, code: &str) {
@@ -880,6 +946,43 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_upgrade_preserves_existing_room() {
+        let mut password = Password { hash: hash_password("room-pass", "old-salt"), salt: "old-salt".into() };
+        assert!(!password.verify("wrong"));
+        assert!(!password.hash.starts_with(PASSWORD_VERSION));
+        assert!(password.verify("room-pass"));
+        assert!(password.hash.starts_with(PASSWORD_VERSION));
+        assert!(password.verify("room-pass"));
+        assert!(!password.verify("wrong"));
+    }
+
+    #[test]
+    fn failed_snapshot_write_preserves_previous_snapshot() {
+        let dir = std::env::temp_dir().join(format!("ara-snapshot-{}", random_hex(8)));
+        std::fs::create_dir(&dir).unwrap();
+        let state = dir.join("state.json");
+        write_snapshot(&state, &[]).unwrap();
+        write_snapshot(&state, &[]).unwrap();
+        let lock = std::fs::File::open(&state).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _deny_delete = std::fs::OpenOptions::new().read(true).share_mode(1).open(&state).unwrap();
+            assert!(write_snapshot(&state, &[]).is_err());
+        }
+        #[cfg(not(windows))]
+        {
+            let blocked = dir.join("directory-format");
+            std::fs::create_dir(&blocked).unwrap();
+            assert!(write_snapshot(&blocked, &[]).is_err());
+        }
+        drop(lock);
+        assert_eq!(std::fs::read_to_string(&state).unwrap(), "[]");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 
     fn cands() -> Vec<SocketAddr> {
         vec!["1.2.3.4:5".parse().unwrap()]

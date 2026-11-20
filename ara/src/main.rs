@@ -5,9 +5,7 @@ use anyhow::{Context, Result};
 use ara::config::{ClientConfig, ResolvedConfig};
 use ara::{TUN_MTU, VIRTUAL_PREFIX};
 use clap::{Parser, Subcommand};
-use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{mpsc, oneshot};
-use tun::{create_as_async, TunPacket};
 
 #[derive(Parser)]
 #[command(name = "ara", about = "Ara P2P virtual LAN")]
@@ -72,6 +70,9 @@ enum Command {
         /// Own virtual IP, e.g. 10.99.0.2.
         #[arg(long)]
         vip: String,
+        /// Local UDP port (0 = ephemeral). Share a reachable IP and this port with the peer.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
         #[arg(long)]
         nickname: Option<String>,
     },
@@ -127,7 +128,7 @@ async fn main() -> Result<()> {
         Command::Recv { dir, port, auto_accept } => {
             return ara::transfer::serve(dir, port, auto_accept).await;
         }
-        Command::IpConnect { peer, peer_key, peer_vip, vip, nickname } => {
+        Command::IpConnect { peer, peer_key, peer_vip, vip, port, nickname } => {
             let peer_addr: SocketAddr = peer.parse().context("--peer must be IP:port")?;
             let own_vip: Ipv4Addr = vip.parse().context("invalid --vip")?;
             let peer_ip: Ipv4Addr = peer_vip.parse().context("invalid --peer-vip")?;
@@ -136,7 +137,7 @@ async fn main() -> Result<()> {
                 secret: String::new(),
                 server_host: String::new(),
                 server_port: 0,
-                local_port: 0,
+                local_port: port,
                 tcp_port: 0,
                 identity_path: None,
                 room_code: String::new(),
@@ -213,52 +214,15 @@ async fn main() -> Result<()> {
 async fn run_tun(
     vip: Ipv4Addr,
     from_tun_tx: mpsc::Sender<Vec<u8>>,
-    mut to_tun_rx: mpsc::Receiver<Vec<u8>>,
+    to_tun_rx: mpsc::Receiver<Vec<u8>>,
 ) -> Result<()> {
-    #[cfg(target_os = "windows")]
-    ensure_wintun().context("prepare wintun.dll")?;
-
-    let mut config = tun::configure();
-    config
-        .name("ara")
-        .address(vip)
-        .netmask(prefix_mask(VIRTUAL_PREFIX))
-        .mtu(TUN_MTU as i32)
-        .layer(tun::Layer::L3)
-        .up();
-    let device = create_as_async(&config).context(
-        "create TUN device (Windows: run as administrator; Linux: run as root)",
-    )?;
+    let device = ara::device::open(vip)?;
     tracing::info!("TUN device up with {vip}/{VIRTUAL_PREFIX}, MTU {TUN_MTU}");
-    let (mut tun_sink, mut tun_stream) = device.into_framed().split();
-
-    tokio::spawn(async move {
-        while let Some(pkt) = tun_stream.next().await {
-            match pkt {
-                Ok(p) => {
-                    if from_tun_tx.send(p.get_bytes().to_vec()).await.is_err() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("TUN read: {e}");
-                    break;
-                }
-            }
-        }
-    });
-    tokio::spawn(async move {
-        while let Some(bytes) = to_tun_rx.recv().await {
-            if tun_sink.send(TunPacket::new(bytes)).await.is_err() {
-                break;
-            }
-        }
-    });
-
     tracing::info!("ara is running; press Ctrl+C to stop");
-    tokio::signal::ctrl_c().await?;
-    tracing::info!("shutting down");
-    Ok(())
+    tokio::select! {
+        result = ara::device::forward(device, from_tun_tx, to_tun_rx) => result,
+        result = tokio::signal::ctrl_c() => Ok(result?),
+    }
 }
 
 async fn list_rooms(access: &Path) -> Result<()> {
@@ -270,24 +234,6 @@ async fn list_rooms(access: &Path) -> Result<()> {
     let rooms = ara::client::fetch_rooms(&af.server, &af.cert_pem, &af.token, &af.server_pub).await?;
     for r in rooms {
         println!("{}  creator={}  {}/{}", r.code, r.creator, r.members, r.limit);
-    }
-    Ok(())
-}
-
-fn prefix_mask(prefix: u8) -> std::net::Ipv4Addr {
-    let mask: u32 = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
-    std::net::Ipv4Addr::from(mask)
-}
-
-/// The wintun crate loads wintun.dll from the exe directory; embed the official
-/// signed DLL and extract it on first run so the binary is self-contained.
-#[cfg(target_os = "windows")]
-fn ensure_wintun() -> Result<()> {
-    const DLL: &[u8] = include_bytes!("../vendor/wintun.dll");
-    let exe = std::env::current_exe().context("locate exe")?;
-    let dll = exe.parent().context("exe dir")?.join("wintun.dll");
-    if !dll.exists() {
-        std::fs::write(&dll, DLL).context("extract wintun.dll next to ara.exe")?;
     }
     Ok(())
 }

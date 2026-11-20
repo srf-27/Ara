@@ -166,7 +166,7 @@ fn send_tcp(peer: &mut Peer, bytes: &[u8]) -> bool {
         Err(mpsc::error::TrySendError::Closed(_)) => {
             peer.tcp_tx = None;
             peer.tcp_proven = false;
-            peer.use_relay = true;
+            peer.set_server_relay(true, "TCP writer closed");
             false
         }
         Err(mpsc::error::TrySendError::Full(_)) => false,
@@ -265,10 +265,28 @@ struct Peer {
     created: Instant,
     last_direct: Instant,
     use_relay: bool,
+    relay_changed: Instant,
     symmetric: bool,
     via_endpoint: Option<SocketAddr>,
     use_peer_relay: bool,
     last_peer_relay: Instant,
+}
+
+impl Peer {
+    fn set_server_relay(&mut self, enabled: bool, reason: &str) {
+        if self.use_relay != enabled {
+            let now = Instant::now();
+            tracing::info!(
+                peer = %self.virtual_ip,
+                server_relay = enabled,
+                previous_duration_ms = now.duration_since(self.relay_changed).as_millis() as u64,
+                reason,
+                "server relay state changed"
+            );
+            self.relay_changed = now;
+            self.use_relay = enabled;
+        }
+    }
 }
 
 pub struct Engine {
@@ -285,6 +303,7 @@ pub struct Engine {
     tcp_writers: HashMap<u64, mpsc::Sender<Vec<u8>>>,
     next_conn: u64,
     next_index: u32,
+    direct_peer: Option<tokio::sync::watch::Sender<bool>>,
     pending_stun: Option<([u8; 12], Instant, oneshot::Sender<Option<SocketAddr>>)>,
 }
 
@@ -313,8 +332,14 @@ impl Engine {
             tcp_writers: HashMap::new(),
             next_conn: 1,
             next_index: 1,
+            direct_peer: None,
             pending_stun: None,
         }
+    }
+
+    pub(crate) fn observe_direct_peer(mut self, status: tokio::sync::watch::Sender<bool>) -> Self {
+        self.direct_peer = Some(status);
+        self
     }
 
     pub async fn run(mut self) -> Result<()> {
@@ -404,7 +429,7 @@ impl Engine {
                     if p.tcp_tx.as_ref().is_some_and(|tx| tx.is_closed()) {
                         p.tcp_tx = None;
                         p.tcp_proven = false;
-                        p.use_relay = true;
+                        p.set_server_relay(true, "TCP connection closed");
                     }
                 }
             }
@@ -451,6 +476,7 @@ impl Engine {
             created: Instant::now(),
             last_direct: Instant::now() - Duration::from_secs(10),
             use_relay: false,
+            relay_changed: Instant::now(),
             symmetric: info.symmetric,
             via_endpoint: None,
             use_peer_relay: false,
@@ -567,7 +593,7 @@ impl Engine {
                     tracing::info!("peer {} direct TCP proven", peer.virtual_ip);
                 }
                 peer.tcp_proven = true;
-                peer.use_relay = false;
+                peer.set_server_relay(false, "authenticated TCP packet");
                 if peer.tcp_tx.as_ref().is_none_or(|tx| tx.is_closed()) {
                     if let Some(tx) = self.tcp_writers.remove(&conn) {
                         peer.tcp_tx = Some(tx);
@@ -657,10 +683,7 @@ impl Engine {
                 if let Some(src) = src {
                     peer.endpoint = Some(src);
                     peer.last_direct = Instant::now();
-                    if peer.use_relay {
-                        tracing::info!("peer {} direct path restored", peer.virtual_ip);
-                    }
-                    peer.use_relay = false;
+                    peer.set_server_relay(false, "authenticated UDP packet");
                 }
                 apply(&self.socket, &self.ip_in, &self.relay_out, peer, act).await;
             }
@@ -716,8 +739,7 @@ impl Engine {
                     && now.duration_since(peer.created) > Duration::from_secs(8)
                     && now.duration_since(peer.last_direct) > Duration::from_secs(10)
                 {
-                    peer.use_relay = true;
-                    tracing::info!("peer {} via server relay (no direct path)", peer.virtual_ip);
+                    peer.set_server_relay(true, "direct path idle");
                 }
                 // Attempt direct TCP when UDP is dead and we have TCP endpoints.
                 if TCP_DIRECT
@@ -747,6 +769,9 @@ impl Engine {
                     .tunn
                     .time_since_last_handshake()
                     .is_none_or(|d| d > Duration::from_secs(30));
+                if let Some(status) = &self.direct_peer {
+                    status.send_if_modified(|ready| std::mem::replace(ready, !stale) != !stale);
+                }
                 (action(res), stale && now.duration_since(peer.last_punch) > PUNCH_INTERVAL)
             };
             if let Some(peer) = self.peers.get_mut(&key) {

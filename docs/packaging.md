@@ -5,8 +5,8 @@
 ## 构建
 
 ```sh
-bash scripts/build-release.sh                 # 当前平台：ara + ara-server
-bash scripts/build-release.sh --musl          # WSL 里编 VPS 用的静态 ara
+bash scripts/build-release.sh                 # Windows：GUI、CLI 与服务端；Linux：CLI 与服务端
+bash scripts/build-release.sh --musl          # Linux musl：静态客户端和服务端
 ```
 
 产物命名：`ara-<target>.tar.gz`，解压后固定为 `ara/` 目录（含二进制、`ara.toml.example`、README）。
@@ -16,9 +16,9 @@ bash scripts/build-release.sh --musl          # WSL 里编 VPS 用的静态 ara
 ```sh
 # Linux / WSL：把 dist 目录或 tar 包传给脚本
 ARA_PREFIX=~/ara-bin bash scripts/install.sh target/dist/ara
-ARA_PREFIX=~/ara-bin bash scripts/install.sh target/dist/ara-x86_64-unknown-linux-musl.tar.gz
+ARA_PREFIX=~/ara-bin bash scripts/install.sh --server target/dist/ara-x86_64-unknown-linux-musl.tar.gz
 
-# Windows PowerShell：装到用户目录，无需管理员；运行 ara up 时才需要管理员
+# Windows PowerShell：装到用户目录，无需管理员；网卡功能才需要管理员
 powershell -File scripts/install.ps1 -Source target\dist\ara
 ```
 
@@ -32,7 +32,7 @@ bash -n scripts/build-release.sh scripts/install.sh
 ARA_PREFIX=/tmp/ara-test bash scripts/install.sh target/dist/ara && /tmp/ara-test/ara --help
 ```
 
-安装脚本不写 DNS、不改路由、不动防火墙；只复制二进制和配置样例。配置 `ara.toml` 后以管理员/root 运行 `ara up --config ara.toml`。
+安装脚本不写 DNS、不改路由、不动防火墙；只复制二进制和配置样例。Windows 安装后可打开 `ara-gui.exe` 并导入验证文件。服务端包内的 `ara-server.exe` 可单独部署。Linux 安装脚本默认安装客户端，`--server` 安装服务端。WSS 启动及加入步骤见 [快速开始](https://github.com/srf-27/Ara#快速开始)。
 
 ## 已知限制
 

@@ -22,48 +22,42 @@
 ## 构建
 
 ```sh
-cargo build --release --workspace
+cargo build --release --locked --workspace  # Windows
+# Linux: cargo build --release --locked -p ara -p ara-server
 ```
 
-产物：`target/release/ara`（客户端）、`target/release/ara-server`（服务器）。Windows 客户端运行时需管理员权限（wintun），Linux 需 root。
+产物包含客户端 `ara`、服务端 `ara-server` 和 Windows 桌面端 `ara-gui.exe`。创建虚拟网卡需要 Windows 管理员权限或 Linux root。安装步骤见 [打包说明](docs/packaging.md)。
 
-## 使用
+## 快速开始
 
-服务器（公网机器，放行 TCP+UDP 23947）：
+在信令服务器的同一工作目录生成验证文件并启动 WSS。将 `vpn.example.com` 换成客户端实际访问的域名或 IP，放行 TCP 和 UDP 23947。
 
 ```sh
-./ara-server --port 23947
+./ara-server gen-access --server vpn.example.com:23947 > access.json.client
+./ara-server --port 23947 --tls --tls-host vpn.example.com
 ```
 
-客户端（每台设备，network/secret 一致）：
+通过可信渠道把 `access.json.client` 交给成员。它包含访问令牌和固定证书。Windows GUI 中导入验证文件，连接服务器后创建或加入房间。CLI 以管理员或 root 启动，创建者公布生成的房号并单独分享房间密码。
 
 ```sh
-./ara up --network demo --secret <密钥> --server <服务器IP>:23947
+ara up --access access.json.client --create --password '<房间密码>'
+ara up --access access.json.client --room '<房间号>' --password '<房间密码>'
 ```
 
-或用配置文件 `ara.toml`（默认读当前目录，`--config` 可指定，命令行参数覆盖文件）：
+信令使用明文 WebSocket 的旧配置仅用于可信的隔离网络。离线直连用 `ara ip-connect --help` 查看参数。可用 `--port` 固定本地 UDP 端口，启动后会输出实际端口；对端还需知道可达的 IP，经过 NAT 时可能需要端口映射。
 
-```toml
-network = "demo"
-secret = "your-secret"
-server = "1.2.3.4:23947"
-# port = 23947   # 本地 UDP 端口，0 = 随机
-```
-
-启动后各设备获得 `10.99.0.x` 虚拟 IP，直接互 ping / 访问任意服务。Ctrl+C 退出并清理网卡。
-
-> 安全提示：M1/M2 的 `secret` 以明文存于配置文件，信令为明文 ws；M3 将改为 wss + 验证文件 + DH 挑战（见 `docs/m3-plan.md` §11）。当前版本请勿在不可信网络公开分享配置。
+升级内置文件收发时先升级接收方。新版保留已有同名文件。旧版留下的部分文件仍在原位置，请改名后重发。接收目录所在文件系统须支持硬链接。
 
 ## 测试
 
 ```sh
-cargo test --workspace
+cargo test --workspace --locked --no-fail-fast
 ```
 
-含 server + 2 逻辑客户端的 loopback 集成测试（注册→打洞→加密互通，不建 TUN）与 `#[ignore]` 吞吐诊断。M3 方案见 [`docs/m3-plan.md`](docs/m3-plan.md)，GUI 规范见 [`docs/ui-guidelines.md`](docs/ui-guidelines.md)。
+集成测试验证网络路径和 CLI 文件传输。真实 TUN 验收命令与当前失败用例见 [全量验收报告](docs/validation-2026-11-21.md)。M3 方案见 [`docs/m3-plan.md`](docs/m3-plan.md)，GUI 规范见 [`docs/ui-guidelines.md`](docs/ui-guidelines.md)。
 
 ## 范围与限制
 
 - 已实现（M1/M2）：注册 / 稳定虚拟 IP / STUN / IPv6 与 LAN 直连 / 锥型 NAT 打洞 / 对称 NAT 端口预测 / TCP 直连 / peer 一跳中继 / 服务器中继兜底 / 背压不死锁 / 发布安装脚本。
-- M3 规划：房间短码 + 密码 + 验证文件、Windows GUI、内置文件传输（含断点续传）、wss 与身份挑战。
+- M3：房间短码与验证文件、Windows GUI、内置文件传输、WSS 与身份挑战。
 - 限制：仅 L3，无二层广播发现；双对称 NAT 且无 IPv6 时可能退中继；macOS 暂不支持。

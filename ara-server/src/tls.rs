@@ -54,3 +54,24 @@ pub fn acceptor(cert_pem: &str, key_pem: &str) -> Result<TlsAcceptor> {
         .context("build TLS server config")?;
     Ok(TlsAcceptor::from(Arc::new(cfg)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tls_cert_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("ara-tls-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cert_path = dir.join("server.crt");
+        let key_path = dir.join("server.key.pem");
+        let (cert, key) = ensure_cert(&cert_path, &key_path, "localhost").unwrap();
+        assert!(cert.contains("BEGIN CERTIFICATE"));
+        assert!(key.contains("PRIVATE KEY"));
+        assert!(ara::tls::client_config(&cert).is_ok());
+        assert!(acceptor(&cert, &key).is_ok());
+        let (cert2, _) = ensure_cert(&cert_path, &key_path, "localhost").unwrap();
+        assert_eq!(cert, cert2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

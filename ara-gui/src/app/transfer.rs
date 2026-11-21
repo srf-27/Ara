@@ -17,9 +17,9 @@ impl AraApp {
             .transfer_target
             .trim()
             .parse()
-            .map_err(|_| "请选择成员或填写目标 VIP")?;
+            .map_err(|_| "请选择成员或填写目标虚拟 IP 地址")?;
         if Some(vip) == self.vip {
-            return Err("目标不能是本机 VIP");
+            return Err("目标不能是本机虚拟 IP 地址");
         }
         if !std::path::Path::new(&self.transfer_file).is_file() {
             return Err("请选择有效的文件");

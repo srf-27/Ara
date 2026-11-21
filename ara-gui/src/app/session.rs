@@ -94,7 +94,7 @@ async fn run(
             let vip = tokio::time::timeout(Duration::from_secs(20), vip)
                 .await
                 .context("加入房间超时")?
-                .context("未分配虚拟 IP")?;
+                .context("未分配虚拟 IP 地址")?;
             let device = match ara::device::open(vip) {
                 Ok(device) => device,
                 Err(error) => {

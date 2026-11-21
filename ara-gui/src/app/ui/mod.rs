@@ -1,6 +1,8 @@
 mod connect;
+mod direct;
 mod hall;
 mod log;
+mod room;
 mod transfer;
 
 use std::time::{Duration, Instant};
@@ -66,13 +68,14 @@ fn tab_bar(ui: &mut egui::Ui, current: &mut Tab) {
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         let tabs = [
-            ("大厅", Tab::Hall),
-            ("连接设置", Tab::Connect),
+            ("服务器", Tab::Connect),
+            ("房间大厅", Tab::Hall),
+            ("离线直连", Tab::Direct),
             ("文件传输", Tab::Transfer),
             ("日志", Tab::Log),
         ];
         for (label, tab) in tabs {
-            let active = *current == tab;
+            let active = *current == tab || (*current == Tab::Room && tab == Tab::Hall);
             let fill = if active {
                 theme::ACCENT
             } else {
@@ -104,12 +107,32 @@ impl eframe::App for AraApp {
             self.note("接收请求超时未处理，已自动拒绝");
         }
         ctx.request_repaint_after(Duration::from_millis(250));
-        let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
-        if let Some(path) = dropped.iter().find_map(|f| f.path.as_ref()) {
-            self.access_path = path.to_string_lossy().into_owned();
-            self.load_access();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.exiting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_prompt = true;
         }
-
+        let modal = self.close_prompt || self.incoming.is_some();
+        if !modal {
+            let dropped = ctx.input(|input| {
+                input
+                    .raw
+                    .dropped_files
+                    .iter()
+                    .find_map(|file| file.path.clone())
+            });
+            if let Some(path) = dropped {
+                if self.tab == Tab::Connect
+                    && self.phase == Phase::Idle
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                {
+                    self.load_access(path);
+                } else if self.tab == Tab::Transfer && path.is_file() {
+                    self.transfer_file = path.to_string_lossy().into_owned();
+                }
+            }
+        }
         let status_text = match self.connect_start {
             Some(start) => format!(
                 "{} · 剩余 {} 秒",
@@ -119,6 +142,12 @@ impl eframe::App for AraApp {
             None => self.status.clone(),
         };
 
+        let end_action = match self.phase {
+            Phase::Idle => None,
+            Phase::Connecting => Some(("取消连接", "已取消连接")),
+            Phase::Connected if self.room_code.is_empty() => Some(("断开直连", "已断开直连")),
+            Phase::Connected => Some(("退出房间", "已退出房间")),
+        };
         egui::TopBottomPanel::top("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let color = if self.status_error {
@@ -128,7 +157,7 @@ impl eframe::App for AraApp {
                 };
                 ui.colored_label(color, &status_text);
                 if let Some(vip) = self.vip {
-                    ui.label(format!("已分配 VIP {vip}"));
+                    ui.label(format!("本机虚拟 IP 地址 {vip}"));
                     match &self.tun {
                         Some(Ok(())) => {
                             ui.colored_label(theme::SUCCESS, "虚拟网卡就绪");
@@ -154,14 +183,18 @@ impl eframe::App for AraApp {
                         }
                     ));
                 }
+                if let Some((label, result)) = end_action {
+                    if ui.add_enabled(!modal, egui::Button::new(label)).clicked() {
+                        self.disconnect(result);
+                        if label == "退出房间" {
+                            self.tab = Tab::Hall;
+                            self.refresh_rooms();
+                        }
+                    }
+                }
             });
         });
 
-        if ctx.input(|i| i.viewport().close_requested()) && !self.exiting {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.close_prompt = true;
-        }
-        let modal = self.close_prompt || self.pending_switch || self.incoming.is_some();
         if modal && !self.modal_open {
             self.previous_focus = ctx.memory(|mem| mem.focused());
         } else if !modal && self.modal_open {
@@ -185,6 +218,16 @@ impl eframe::App for AraApp {
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!modal, |ui| match self.tab {
                     Tab::Hall => self.ui_hall(ui),
+                    Tab::Room => {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| self.ui_room(ui))
+                            .inner
+                    }
+                    Tab::Direct => {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| self.ui_direct(ui))
+                            .inner
+                    }
                     Tab::Connect => {
                         egui::ScrollArea::vertical()
                             .show(ui, |ui| self.ui_connect(ui))
@@ -203,36 +246,9 @@ impl eframe::App for AraApp {
         if escape {
             if self.close_prompt {
                 self.close_prompt = false;
-            } else if self.pending_switch {
-                self.pending_switch = false;
             } else if let Some((_, reply, _)) = self.incoming.take() {
                 let _ = reply.send(Err("rejected"));
             }
-        }
-        if self.pending_switch && !self.close_prompt {
-            egui::Window::new("切换房间")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    ui.label("你当前已在房间中。切换会先退出当前房间，再连接新房间。");
-                    ui.add_space(4.0);
-                    ui.weak("按 Esc 或「取消」留在当前房间。");
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            self.pending_switch = false;
-                        }
-                        if ui
-                            .add(egui::Button::new("切换并连接").fill(theme::ACCENT))
-                            .clicked()
-                        {
-                            self.pending_switch = false;
-                            self.disconnect("正在切换房间");
-                            self.connect();
-                        }
-                    });
-                });
         }
         let mut minimize = false;
         if self.close_prompt {
@@ -272,7 +288,7 @@ impl eframe::App for AraApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.note("已最小化到系统托盘，点托盘图标恢复");
         }
-        if self.close_prompt || self.pending_switch {
+        if self.close_prompt {
             return;
         }
         let mut decision = None;

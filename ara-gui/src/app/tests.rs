@@ -87,3 +87,48 @@ fn timestamp_is_bracketed_datetime() {
         }
     }
 }
+
+#[test]
+fn room_actions_require_a_server_and_an_idle_session() {
+    let mut app = AraApp::empty();
+    assert!(app.tab == Tab::Connect);
+    app.select_room(true, None);
+    app.connect(false);
+    assert!(app.session.is_none());
+    assert!(app.tab == Tab::Connect);
+
+    app.status_error = false;
+    app.apply_event(Msg {
+        gen: app.gen,
+        ev: GuiEvent::Rooms(app.probe, Ok(vec![])),
+    });
+    assert!(app.tab == Tab::Hall);
+    assert!(app.room_actions_available());
+    app.select_room(false, Some("ABC234".into()));
+    assert!(app.tab == Tab::Room);
+    app.password = "previous room password".into();
+    app.select_room(false, Some("DEF567".into()));
+    assert!(app.password.is_empty());
+
+    app.phase = Phase::Connected;
+    app.select_room(false, Some("ABC234".into()));
+    assert_eq!(app.room, "DEF567");
+    app.clear_session();
+    let prior_probe = app.probe;
+    app.reset_probe();
+    app.apply_event(Msg {
+        gen: app.gen,
+        ev: GuiEvent::Rooms(prior_probe, Ok(vec![])),
+    });
+    assert!(!app.room_actions_available());
+    assert!(app.room.is_empty());
+}
+
+#[test]
+fn direct_connection_validates_its_own_form_before_server_address() {
+    let mut app = AraApp::empty();
+    app.server.clear();
+    app.connect(true);
+    assert!(app.status.contains("对端地址"));
+    assert!(app.session.is_none());
+}

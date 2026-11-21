@@ -1,16 +1,18 @@
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use ara::config::{AccessFile, ResolvedConfig};
 
-use super::{preferences::save_access_path, session, AraApp, GuiEvent, Msg, Phase};
+use super::{preferences::save_access_path, session, AraApp, GuiEvent, Msg, Phase, Tab};
 
 impl AraApp {
-    pub(super) fn load_access(&mut self) {
-        let path = PathBuf::from(self.access_path.trim());
+    pub(super) fn load_access(&mut self, path: PathBuf) {
+        if self.phase != Phase::Idle {
+            return;
+        }
         if path.as_os_str().is_empty() {
             self.error("请先填写验证文件路径");
             return;
@@ -19,6 +21,7 @@ impl AraApp {
             Ok(af) => {
                 self.reset_probe();
                 self.server = af.server.clone();
+                self.access_path = path.to_string_lossy().into_owned();
                 save_access_path(&self.access_path);
                 self.status_error = false;
                 self.status = if af.cert_pem.is_empty() {
@@ -41,11 +44,45 @@ impl AraApp {
         self.rooms_known = false;
         self.rooms.clear();
         self.refresh_error = None;
+        self.room.clear();
+        self.password.clear();
+        self.show_password = false;
+        self.focus_join = false;
+        self.status = "尚未连接信令服务器".into();
+        self.status_error = false;
+    }
+
+    pub(super) fn room_actions_available(&self) -> bool {
+        self.server_online && self.phase == Phase::Idle
+    }
+
+    pub(super) fn select_room(&mut self, create: bool, code: Option<String>) {
+        if !self.room_actions_available() {
+            return;
+        }
+        if create != self.create || code.as_ref().is_some_and(|code| code != &self.room) {
+            self.password.clear();
+            self.show_password = false;
+        }
+        if let Some(code) = code {
+            self.room = code;
+        }
+        self.create = create;
+        self.focus_join = true;
+        self.tab = Tab::Room;
     }
 
     pub(super) fn refresh_rooms(&mut self) {
         if self.refreshing {
             return;
+        }
+        if self.server.trim().is_empty() {
+            self.error("请填写信令服务器地址或导入验证文件");
+            return;
+        }
+        if self.phase == Phase::Idle {
+            self.status_error = false;
+            self.status = "正在验证信令服务器…".into();
         }
         self.refreshing = true;
         self.refresh_error = None;
@@ -56,12 +93,20 @@ impl AraApp {
         let tx = self.tx.clone();
         let gen = self.gen;
         std::thread::spawn(move || {
-            let result = (|| {
+            let result = (|| -> anyhow::Result<_> {
                 let rt = tokio::runtime::Runtime::new()?;
                 let (cert, token, public_key) = access.as_ref().map_or(("", "", ""), |a| {
                     (a.cert_pem.as_str(), a.token.as_str(), a.server_pub.as_str())
                 });
-                rt.block_on(ara::client::fetch_rooms(&server, cert, token, public_key))
+                rt.block_on(async {
+                    let rooms = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        ara::client::fetch_rooms(&server, cert, token, public_key),
+                    )
+                    .await
+                    .map_err(|_| anyhow::anyhow!("服务器查询超时"))??;
+                    Ok(rooms)
+                })
             })();
             let _ = tx.send(Msg {
                 gen,
@@ -74,15 +119,16 @@ impl AraApp {
         if !self.room_code.is_empty() {
             let snap =
                 ara::room_state::RoomSnapshot::from_peers(&self.room_code, self.vip, &self.members);
-            self.cached = Some(snap.clone());
             if let Err(e) = ara::room_state::save(&snap) {
                 self.note(format!("保存房间快照失败：{e}"));
             }
         }
         self.clear_session();
+        self.password.clear();
+        self.show_password = false;
         self.status_error = false;
         self.status = reason.to_string();
-        self.note(format!("已退出房间：{reason}"));
+        self.note(reason);
     }
 
     pub(super) fn clear_session(&mut self) {
@@ -105,13 +151,17 @@ impl AraApp {
         self.members.clear();
     }
 
-    pub(super) fn connect(&mut self) {
+    pub(super) fn connect(&mut self, direct: bool) {
         if self.phase != Phase::Idle {
+            return;
+        }
+        if !direct && !self.room_actions_available() {
+            self.error("请先连接信令服务器");
             return;
         }
         let server = self.server.trim();
         let (host, port) = match server.rsplit_once(':') {
-            _ if self.direct_mode => (String::new(), 0),
+            _ if direct => (String::new(), 0),
             Some((h, p)) => match p.parse::<u16>() {
                 Ok(v) => (h.to_string(), v),
                 Err(_) => {
@@ -139,7 +189,6 @@ impl AraApp {
             .as_ref()
             .map(|a| a.server_pub.clone())
             .unwrap_or_default();
-        let direct = self.direct_mode;
 
         let mut cfg = ResolvedConfig {
             network: String::new(),
@@ -168,17 +217,26 @@ impl AraApp {
                 return;
             };
             let Ok(peer_vip) = self.direct_peer_vip.trim().parse::<Ipv4Addr>() else {
-                self.error("对端虚拟 IP 无效");
+                self.error("对端虚拟 IP 地址无效");
                 return;
             };
             let Ok(own_vip) = self.direct_self_vip.trim().parse::<Ipv4Addr>() else {
-                self.error("本机虚拟 IP 无效");
+                self.error("本机虚拟 IP 地址无效");
+                return;
+            };
+            if own_vip == peer_vip {
+                self.error("两端的虚拟 IP 地址必须不同");
+                return;
+            }
+            let Ok(port @ 1..=65535) = self.direct_port_input.trim().parse::<u16>() else {
+                self.error("本机 UDP 端口须为 1–65535");
                 return;
             };
             if self.direct_key.trim().is_empty() {
                 self.error("需填写对端公钥");
                 return;
             }
+            cfg.local_port = port;
             cfg.direct_peer_addr = Some(peer);
             cfg.direct_peer_key = self.direct_key.trim().to_string();
             cfg.direct_peer_vip = Some(peer_vip);

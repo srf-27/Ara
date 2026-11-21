@@ -30,8 +30,10 @@ enum Phase {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
-    Hall,
     Connect,
+    Hall,
+    Room,
+    Direct,
     Transfer,
     Log,
 }
@@ -86,7 +88,7 @@ pub(crate) struct AraApp {
     nickname: String,
     create: bool,
     show_password: bool,
-    direct_mode: bool,
+    direct_port_input: String,
     direct_peer: String,
     direct_key: String,
     direct_peer_vip: String,
@@ -119,7 +121,6 @@ pub(crate) struct AraApp {
     send_stage: Option<SendStage>,
     send_label: String,
     send_result: String,
-    pending_switch: bool,
     close_prompt: bool,
     tray_available: bool,
     previous_focus: Option<egui::Id>,
@@ -134,14 +135,13 @@ pub(crate) struct AraApp {
         Instant,
     )>,
     recv_dir: PathBuf,
-    cached: Option<ara::room_state::RoomSnapshot>,
 }
 
 impl AraApp {
     fn empty() -> Self {
         let (tx, rx) = channel::<Msg>();
         Self {
-            server: "127.0.0.1:23947".into(),
+            server: String::new(),
             access_path: String::new(),
             access: None,
             room: String::new(),
@@ -149,14 +149,14 @@ impl AraApp {
             nickname: String::new(),
             create: false,
             show_password: false,
-            direct_mode: false,
+            direct_port_input: ara::DEFAULT_PORT.to_string(),
             direct_peer: String::new(),
             direct_key: String::new(),
             direct_peer_vip: "10.99.0.2".into(),
             direct_self_vip: "10.99.0.1".into(),
             transfer_target: String::new(),
             transfer_file: String::new(),
-            status: "未连接".into(),
+            status: "尚未连接信令服务器".into(),
             status_error: false,
             phase: Phase::Idle,
             room_code: String::new(),
@@ -182,7 +182,6 @@ impl AraApp {
             send_stage: None,
             send_label: String::new(),
             send_result: String::new(),
-            pending_switch: false,
             close_prompt: false,
             tray_available: false,
             previous_focus: None,
@@ -190,14 +189,13 @@ impl AraApp {
             exiting: false,
             server_online: false,
             connect_start: None,
-            tab: Tab::Hall,
+            tab: Tab::Connect,
             incoming: None,
             recv_dir: std::env::var("USERPROFILE")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("."))
                 .join("Downloads")
                 .join("Ara"),
-            cached: None,
         }
     }
 
@@ -205,12 +203,10 @@ impl AraApp {
         let mut app = Self::empty();
         app.tray_available = tray_available;
         app.device_id = ara::client::own_public_key(None);
-        app.cached = ara::room_state::load();
         app.nickname = load_nickname().unwrap_or_default();
         if let Some(path) = load_last_access_path() {
             if PathBuf::from(&path).is_file() {
-                app.access_path = path;
-                app.load_access();
+                app.load_access(PathBuf::from(path));
             }
         }
         if !is_admin() {
@@ -218,16 +214,6 @@ impl AraApp {
         }
         if !cjk_font {
             app.note("CJK font not found; set ARA_CJK_FONT");
-        }
-        if let Some(snapshot) = &app.cached {
-            if !snapshot.room_code.trim().is_empty() {
-                app.room = snapshot.room_code.clone();
-                app.note(format!(
-                    "上次房间 {}，{} 位成员（仅作缓存，以服务器为准）",
-                    snapshot.room_code,
-                    snapshot.members.len()
-                ));
-            }
         }
         app
     }
@@ -288,6 +274,10 @@ impl AraApp {
                 } else {
                     self.room_code = room_code.clone();
                     self.room = room_code.clone();
+                    self.show_password = false;
+                    if self.tab == Tab::Room {
+                        self.tab = Tab::Hall;
+                    }
                     self.status = format!("已加入房间 {room_code}");
                 }
                 let s = self.status.clone();
@@ -328,12 +318,18 @@ impl AraApp {
                         self.rooms_known = true;
                         self.server_online = true;
                         if self.phase == Phase::Idle && !self.status_error {
-                            self.status = "服务器在线，未进房".into();
+                            self.status = "信令服务器可用，尚未加入房间".into();
+                            if self.tab == Tab::Connect {
+                                self.tab = Tab::Hall;
+                            }
                         }
                     }
                     Err(e) => {
                         self.server_online = false;
                         self.refresh_error = Some(e);
+                        if self.phase == Phase::Idle {
+                            self.status = "信令服务器不可用".into();
+                        }
                     }
                 }
             }

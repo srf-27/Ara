@@ -12,7 +12,7 @@ impl AraApp {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    let label = ui.label("目标 VIP");
+                    let label = ui.label("目标虚拟 IP 地址");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.transfer_target)
                             .desired_width(FIELD_W)
@@ -88,39 +88,44 @@ impl AraApp {
         });
 
         let members_h = (ui.available_height() - 10.0).max(120.0);
-        section_card(ui, "成员（点击填入目标 VIP）", members_h, |ui| {
-            if self.members.is_empty() {
-                ui.weak(if self.room_code.is_empty() {
-                    "加入房间后显示成员"
+        section_card(
+            ui,
+            "成员（点击填入目标虚拟 IP 地址）",
+            members_h,
+            |ui| {
+                if self.members.is_empty() {
+                    ui.weak(if self.room_code.is_empty() {
+                        "加入房间后显示成员"
+                    } else {
+                        "暂无其他成员"
+                    });
                 } else {
-                    "暂无其他成员"
-                });
-            } else {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let members = self.members.clone();
-                    for p in &members {
-                        let name = if p.nickname.is_empty() {
-                            "(未命名)"
-                        } else {
-                            p.nickname.as_str()
-                        };
-                        ui.horizontal(|ui| {
-                            let selected = self.transfer_target == p.virtual_ip.to_string();
-                            let label = format!("{} · {}", name, p.virtual_ip);
-                            if ui
-                                .add(egui::Button::new(label).selected(selected).truncate())
-                                .clicked()
-                            {
-                                self.transfer_target = p.virtual_ip.to_string();
-                            }
-                            if ui.button("复制 ID").clicked() {
-                                ui.ctx().copy_text(p.public_key.clone());
-                                self.note("已复制成员 ID");
-                            }
-                        });
-                    }
-                });
-            }
-        });
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        let members = self.members.clone();
+                        for p in &members {
+                            let name = if p.nickname.is_empty() {
+                                "(未命名)"
+                            } else {
+                                p.nickname.as_str()
+                            };
+                            ui.horizontal(|ui| {
+                                let selected = self.transfer_target == p.virtual_ip.to_string();
+                                let label = format!("{} · {}", name, p.virtual_ip);
+                                if ui
+                                    .add(egui::Button::new(label).selected(selected).truncate())
+                                    .clicked()
+                                {
+                                    self.transfer_target = p.virtual_ip.to_string();
+                                }
+                                if ui.button("复制 ID").clicked() {
+                                    ui.ctx().copy_text(p.public_key.clone());
+                                    self.note("已复制成员 ID");
+                                }
+                            });
+                        }
+                    });
+                }
+            },
+        );
     }
 }

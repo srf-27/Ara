@@ -37,16 +37,28 @@ cargo build --release --locked --workspace  # Windows
 ./ara-server --port 23947 --tls --tls-host vpn.example.com
 ```
 
-通过可信渠道把 `access.json.client` 交给成员。它包含访问令牌和固定证书。Windows GUI 中导入验证文件，连接服务器后创建或加入房间。CLI 以管理员或 root 启动，创建者公布生成的房号并单独分享房间密码。
+通过可信渠道把 `access.json.client` 交给成员。它包含访问令牌和固定证书。Windows GUI 启动时保留管理员权限提示。取消后仍可打开服务器页。导入验证文件并点击「连接服务器」，验证成功后进入房间大厅。退出当前房间后才能创建或加入另一间。CLI 以管理员或 root 启动，创建者公布生成的房号并单独分享房间密码。
 
 ```sh
 ara up --access access.json.client --create --password '<房间密码>'
 ara up --access access.json.client --room '<房间号>' --password '<房间密码>'
 ```
 
-信令使用明文 WebSocket 的旧配置仅用于可信的隔离网络。离线直连用 `ara ip-connect --help` 查看参数。可用 `--port` 固定本地 UDP 端口，启动后会输出实际端口；对端还需知道可达的 IP，经过 NAT 时可能需要端口映射。
+### 局域网与离线直连
+
+房间列表只由信令服务器提供，同一局域网的客户端也通过信令服务器建房和入房。局域网内可运行一份 `ara-server`，两台客户端通过它发现房间，并在可达时直接传输。现有 `--no-stun` 只关闭服务端的 STUN 地址探测。
+
+没有可用的信令服务器时，从 GUI 打开「离线直连」，或用 `ara ip-connect --help` 查看命令。两端手动交换可达的局域网地址、UDP 端口和设备公钥，并分别设置不同的虚拟 IP 地址。用 `--port` 可固定 CLI 的本地 UDP 端口，启动后也会输出实际端口。
+
+最后一位成员离开或被判定离线后，房间立即从大厅隐藏。10 分钟内，仍可凭原房号和密码重新加入，并取回原先分配的虚拟 IP 地址。宽限到期后，服务器清理房间与历史地址分配。服务器重启保留已记录的截止时间。
 
 升级内置文件收发时先升级接收方。新版保留已有同名文件。旧版留下的部分文件仍在原位置，请改名后重发。接收目录所在文件系统须支持硬链接。
+
+## 源码导航
+
+- [客户端命令行](ara/src/cli/mod.rs) 负责参数和命令入口，[信令与离线直连](ara/src/client/mod.rs) 负责会话，[数据面](ara/src/engine/mod.rs) 处理网络包和传输路径，[文件收发](ara/src/transfer/mod.rs) 维护传输协议与落盘。
+- [桌面端](ara-gui/src/app/mod.rs) 管理应用状态和会话，[界面](ara-gui/src/app/ui/mod.rs) 按服务器、房间、直连、传输和日志组织。Windows 提权与托盘位于 [平台模块](ara-gui/src/platform.rs)。
+- [服务端房间状态](ara-server/src/state/mod.rs) 负责成员、权限与空房期限，[运行时](ara-server/src/runtime/mod.rs) 处理信令和中继，[快照](ara-server/src/snapshot.rs) 负责持久化。
 
 ## 测试
 

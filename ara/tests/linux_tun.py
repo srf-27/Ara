@@ -87,7 +87,7 @@ def validate(ara, server, root):
     def offline(index, peer_address, peer_key, peer_vip, own_vip):
         return start(
             *in_node(index, ara, "ip-connect", "--peer", peer_address, "--peer-key",
-                     peer_key, "--peer-vip", peer_vip, "--vip", own_vip),
+                     peer_key, "--peer-virtual-ip", peer_vip, "--virtual-ip", own_vip),
             log=f"offline{index}.txt",
             env=dict(os.environ, HOME=str(root / f"offline{index}")),
         )
@@ -129,6 +129,18 @@ def validate(ara, server, root):
         wrong_access.write_text(json.dumps(dict(file, token="invalid-test-token")))
         denied = run(ara, "rooms", "--access", wrong_access, cwd=root, env=observer)
         assert denied.returncode and "invalid access token" in denied.stderr + denied.stdout, denied
+        grace_creator = launch(1, "--create")
+        original_address = eventually(lambda: vip(1))
+        grace_room = eventually(rooms).split()[0]
+        stop(grace_creator)
+        eventually(lambda: grace_room not in rooms())
+        returning = launch(1, "--room", grace_room)
+        assert eventually(lambda: vip(1)) == original_address
+        eventually(lambda: grace_room in rooms())
+        stop(returning)
+        eventually(lambda: grace_room not in rooms())
+        print("PASS vacant rooms leave the lobby, and the old code and virtual IP still work during grace", flush=True)
+
         launch(1, "--create")
         addresses = {1: eventually(lambda: vip(1))}
         room = eventually(rooms).split()[0]
@@ -186,7 +198,7 @@ def validate(ara, server, root):
             check(ara, "id", env=dict(os.environ, HOME=str(root / f"offline{i}")))
             for i in (1, 2)
         ]
-        left = offline(1, "198.18.0.12:23947", keys[1], "10.99.0.102", "10.99.0.101")
+        offline(1, "198.18.0.12:23947", keys[1], "10.99.0.102", "10.99.0.101")
         assert eventually(lambda: vip(1)) == "10.99.0.101"
         def local_udp_port():
             output = (root / "offline1.txt").read_text()

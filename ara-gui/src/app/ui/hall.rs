@@ -1,23 +1,32 @@
-use std::net::Ipv4Addr;
-
 use eframe::egui;
 
 use super::{section_card, theme, AraApp, Tab};
 
 impl AraApp {
     pub(super) fn ui_hall(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("创建房间").clicked() {
-                self.create = true;
-                self.direct_mode = false;
-                self.focus_join = true;
+        if !self.rooms_known && !self.server_online && !self.refreshing {
+            ui.label("连接信令服务器后可查看、创建和加入房间。");
+            if ui.button("前往连接服务器").clicked() {
                 self.tab = Tab::Connect;
             }
-            if ui.button("加入房间").clicked() {
-                self.create = false;
-                self.direct_mode = false;
-                self.focus_join = true;
-                self.tab = Tab::Connect;
+            return;
+        }
+        let room_actions = self.room_actions_available();
+        if self.phase != super::Phase::Idle {
+            ui.label("加入其他房间前，请先结束当前连接。");
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(room_actions, egui::Button::new("创建房间"))
+                .clicked()
+            {
+                self.select_room(true, None);
+            }
+            if ui
+                .add_enabled(room_actions, egui::Button::new("输入房间号加入"))
+                .clicked()
+            {
+                self.select_room(false, None);
             }
         });
         ui.add_space(10.0);
@@ -54,73 +63,43 @@ impl AraApp {
                         for r in &rooms {
                             let label =
                                 format!("{}   {}   {}/{}", r.code, r.creator, r.members, r.limit);
-                            if ui.button(label).clicked() {
-                                self.room = r.code.clone();
-                                self.create = false;
-                                self.direct_mode = false;
-                                self.focus_join = true;
-                                self.tab = Tab::Connect;
-                                self.note(format!("已选择房间 {}，请填密码后加入", r.code));
+                            if ui
+                                .add_enabled(
+                                    room_actions && r.members < r.limit,
+                                    egui::Button::new(label).truncate(),
+                                )
+                                .clicked()
+                            {
+                                self.select_room(false, Some(r.code.clone()));
                             }
                         }
                     });
                 }
             });
             section_card(&mut cols[1], "成员", list_h, |ui| {
-                let (members, hint): (Vec<(String, Ipv4Addr, String)>, Option<String>) = if !self
-                    .members
-                    .is_empty()
-                {
-                    (
-                        self.members
-                            .iter()
-                            .map(|p| (p.public_key.clone(), p.virtual_ip, p.nickname.clone()))
-                            .collect(),
-                        None,
-                    )
-                } else if let Some(s) = self.cached.as_ref().filter(|_| self.room_code.is_empty()) {
-                    (
-                        s.members
-                            .iter()
-                            .map(|m| (m.public_key.clone(), m.virtual_ip, m.nickname.clone()))
-                            .collect(),
-                        Some(format!(
-                            "上次房间 {} 的成员（缓存，以服务器为准）",
-                            s.room_code
-                        )),
-                    )
-                } else {
-                    (Vec::new(), None)
-                };
-                if members.is_empty() {
+                if self.members.is_empty() {
                     ui.weak(if self.room_code.is_empty() {
-                        "加入房间后显示成员"
+                        "加入房间后显示在线成员"
                     } else {
                         "暂无其他成员"
                     });
                 } else {
-                    if let Some(h) = &hint {
-                        ui.weak(h);
-                        ui.add_space(4.0);
-                    }
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        for (key, vip, nick) in &members {
-                            let name = if nick.is_empty() {
-                                "(未命名)"
+                        for peer in self.members.clone() {
+                            let name = if peer.nickname.is_empty() {
+                                "未命名"
                             } else {
-                                nick.as_str()
+                                &peer.nickname
                             };
                             ui.horizontal(|ui| {
-                                let label = format!("{name} · {vip}");
-                                if hint.is_some() {
-                                    ui.add(egui::Label::new(label).truncate());
-                                } else if ui.add(egui::Button::new(label).truncate()).clicked() {
-                                    self.transfer_target = vip.to_string();
+                                let label = format!("{name} · {}", peer.virtual_ip);
+                                if ui.add(egui::Button::new(label).truncate()).clicked() {
+                                    self.transfer_target = peer.virtual_ip.to_string();
                                     self.tab = Tab::Transfer;
                                 }
-                                if ui.button("复制 ID").clicked() {
-                                    ui.ctx().copy_text(key.clone());
-                                    self.note("已复制成员 ID");
+                                if ui.button("复制设备公钥").clicked() {
+                                    ui.ctx().copy_text(peer.public_key.clone());
+                                    self.note("已复制设备公钥");
                                 }
                             });
                         }

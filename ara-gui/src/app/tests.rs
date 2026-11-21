@@ -1,0 +1,89 @@
+use std::time::Duration;
+
+use super::*;
+
+#[test]
+fn independent_session_capabilities_and_stale_events() {
+    let mut app = AraApp::empty();
+    let gen = app.gen;
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Ui(UiEvent::Welcome {
+            virtual_ip: Ipv4Addr::new(10, 99, 0, 1),
+            room_code: String::new(),
+        }),
+    });
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Tun(Err("permission denied".into())),
+    });
+    assert_eq!(app.vip, Some(Ipv4Addr::new(10, 99, 0, 1)));
+    assert!(app.send_target().is_err());
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Tun(Ok(())),
+    });
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Listener(Err("port occupied".into())),
+    });
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Rooms(app.probe, Err("unreachable".into())),
+    });
+    assert!(matches!(app.tun, Some(Ok(()))));
+    assert!(matches!(app.listener, Some(Err(_))));
+    assert!(app.refresh_error.is_some());
+    app.clear_session();
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Listener(Ok(())),
+    });
+    assert!(app.vip.is_none() && app.listener.is_none());
+}
+
+#[test]
+fn incoming_confirmation_keeps_the_first_request() {
+    let mut app = AraApp::empty();
+    let incoming = |name: &str| Incoming {
+        name: name.into(),
+        size: 0,
+        source: "10.99.0.2:12345".parse().unwrap(),
+        already_saved: false,
+    };
+    let (first, mut first_result) = tokio::sync::oneshot::channel();
+    let (second, mut second_result) = tokio::sync::oneshot::channel();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    app.apply_event(Msg {
+        gen: app.gen,
+        ev: GuiEvent::Incoming(incoming("one"), first, deadline),
+    });
+    app.apply_event(Msg {
+        gen: app.gen,
+        ev: GuiEvent::Incoming(incoming("two"), second, deadline),
+    });
+    assert_eq!(second_result.try_recv().unwrap(), Err("receiver busy"));
+    assert_eq!(app.incoming.as_ref().unwrap().0.name, "one");
+    app.clear_session();
+    assert!(matches!(
+        first_result.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    ));
+}
+
+#[test]
+fn timestamp_is_bracketed_datetime() {
+    let ts = timestamp();
+    assert_eq!(ts.len(), 21, "{ts}");
+    let b = ts.as_bytes();
+    assert_eq!(b[0], b'[');
+    assert_eq!(b[20], b']');
+    for (i, c) in b[1..20].iter().enumerate() {
+        match i {
+            4 | 7 => assert_eq!(*c, b'-'),
+            10 => assert_eq!(*c, b' '),
+            13 | 16 => assert_eq!(*c, b':'),
+            _ => assert!(c.is_ascii_digit()),
+        }
+    }
+}

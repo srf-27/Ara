@@ -1,0 +1,19 @@
+//! File transfer over the room's virtual network: one TCP connection per file,
+//! request/accept handshake, 64 KiB chunks with offsets, resumable via
+//! per-file checkpoints, SHA-256 verified end to end.
+
+mod receive;
+mod send;
+mod wire;
+
+use std::time::Duration;
+
+pub use receive::{
+    serve, serve_listener, serve_listener_with, serve_with, Acceptor, Incoming, Notify,
+};
+pub use send::{send, send_with, SendStage};
+
+pub const TRANSFER_PORT: u16 = 43001;
+const CHUNK: usize = 64 * 1024;
+
+const IO_TIMEOUT: Duration = Duration::from_secs(60);

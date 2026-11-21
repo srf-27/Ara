@@ -1,41 +1,25 @@
-//! File transfer over the room's virtual network: one TCP connection per file,
-//! request/accept handshake, 64 KiB chunks with offsets, resumable via
-//! per-file checkpoints, SHA-256 verified end to end.
-
-use std::net::SocketAddr;
-use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    net::SocketAddr,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{bail, Context, Result};
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::{
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
 
-pub const TRANSFER_PORT: u16 = 43001;
-const CHUNK: usize = 64 * 1024;
+use super::{
+    wire::{hash_file, read_json, write_json, Final, Reply, Request},
+    CHUNK, IO_TIMEOUT,
+};
 
-#[derive(Debug, Serialize, Deserialize)]
-struct Request {
-    name: String,
-    size: u64,
-    sha256: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Reply {
-    accept: bool,
-    offset: u64,
-    reason: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Final {
-    ok: bool,
-    reason: String,
-}
+#[cfg(test)]
+mod tests;
 
 #[derive(Serialize, Deserialize)]
 struct Checkpoint {
@@ -47,8 +31,6 @@ struct Checkpoint {
 
 const STAGING: &str = ".ara-transfers";
 const CHECKPOINT_INTERVAL: u64 = 1024 * 1024;
-const IO_TIMEOUT: Duration = Duration::from_secs(60);
-
 fn sanitize(name: &str) -> Result<String> {
     let path = Path::new(name);
     if path.is_absolute() {
@@ -73,40 +55,6 @@ fn sanitize(name: &str) -> Result<String> {
         bail!("reserved file name");
     }
     Ok(base)
-}
-
-async fn write_json<W: AsyncWriteExt + Unpin>(w: &mut W, v: &impl Serialize) -> Result<()> {
-    let body = serde_json::to_vec(v)?;
-    w.write_all(&(body.len() as u32).to_be_bytes()).await?;
-    w.write_all(&body).await?;
-    w.flush().await?;
-    Ok(())
-}
-
-async fn read_json<T: for<'de> Deserialize<'de>, R: AsyncReadExt + Unpin>(r: &mut R) -> Result<T> {
-    let mut len = [0u8; 4];
-    r.read_exact(&mut len).await?;
-    let len = u32::from_be_bytes(len) as usize;
-    if len == 0 || len > 64 * 1024 {
-        bail!("bad control frame length {len}");
-    }
-    let mut body = vec![0u8; len];
-    r.read_exact(&mut body).await?;
-    Ok(serde_json::from_slice(&body)?)
-}
-
-async fn hash_file(path: &Path) -> Result<String> {
-    let mut f = tokio::fs::File::open(path).await?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = f.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn ask_accept(name: &str, size: u64) -> bool {
@@ -149,95 +97,6 @@ fn cli_acceptor(auto_accept: bool) -> Acceptor {
 
 fn cli_notify() -> Notify {
     Arc::new(|s| println!("{s}"))
-}
-
-/// Send one file to a peer VIP. Returns after the receiver acknowledged all
-/// chunks and the receiver-side checksum passed.
-pub async fn send(to: SocketAddr, file: PathBuf) -> Result<()> {
-    send_with(to, file, |_| {}).await
-}
-
-#[derive(Clone, Copy)]
-pub enum SendStage {
-    AwaitingAcceptance,
-    Sending,
-    Verifying,
-    Rejected,
-    ConfirmationUnknown,
-}
-
-pub async fn send_with(to: SocketAddr, file: PathBuf, report: impl Fn(SendStage)) -> Result<()> {
-    let size = std::fs::metadata(&file)?.len();
-    let sha256 = hash_file(&file).await?;
-    let name = file
-        .file_name()
-        .and_then(|s| s.to_str())
-        .context("invalid file name")?
-        .to_string();
-    let mut stream = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(to))
-        .await
-        .context("connect timeout")?
-        .with_context(|| format!("connect {to}"))?;
-    write_json(
-        &mut stream,
-        &Request {
-            name,
-            size,
-            sha256: sha256.clone(),
-        },
-    )
-    .await?;
-    report(SendStage::AwaitingAcceptance);
-    let reply: Reply = tokio::time::timeout(Duration::from_secs(75), read_json(&mut stream))
-        .await
-        .context("receiver did not answer")??;
-    if !reply.accept {
-        report(SendStage::Rejected);
-        bail!("receiver rejected: {}", reply.reason);
-    }
-    if reply.offset > size {
-        bail!("receiver offset exceeds file size");
-    }
-    report(SendStage::Sending);
-    let mut f = tokio::fs::File::open(&file).await?;
-    if reply.offset > 0 {
-        f.seek(std::io::SeekFrom::Start(reply.offset)).await?;
-    }
-    let mut offset = reply.offset;
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        let n = f.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        if n as u64 > size - offset {
-            bail!("source file changed during transfer");
-        }
-        tokio::time::timeout(IO_TIMEOUT, async {
-            stream.write_all(&offset.to_be_bytes()).await?;
-            stream.write_all(&(n as u32).to_be_bytes()).await?;
-            stream.write_all(&buf[..n]).await
-        })
-        .await
-        .context("send timed out")??;
-        offset += n as u64;
-    }
-    stream.flush().await?;
-    if offset != size {
-        bail!("sent {offset} of {size} bytes");
-    }
-    report(SendStage::Verifying);
-    let final_msg: Final = match tokio::time::timeout(IO_TIMEOUT, read_json(&mut stream)).await {
-        Ok(Ok(msg)) => msg,
-        _ => {
-            report(SendStage::ConfirmationUnknown);
-            bail!("receiver completion was not confirmed");
-        }
-    };
-    if !final_msg.ok {
-        bail!("receiver rejected the transfer: {}", final_msg.reason);
-    }
-    Ok(())
 }
 
 /// Serve incoming transfer requests; `auto_accept` skips the interactive prompt.
@@ -552,111 +411,4 @@ async fn read_chunk(
     }
     stream.read_exact(&mut buf[..len]).await?;
     Ok(len)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sanitize_rejects_traversal() {
-        assert_eq!(sanitize("a.txt").unwrap(), "a.txt");
-        assert_eq!(sanitize("./a.txt").unwrap(), "a.txt");
-        assert!(sanitize("../a.txt").is_err());
-        assert!(sanitize("/etc/passwd").is_err());
-        assert!(sanitize("dir/a.txt").is_ok());
-    }
-
-    #[tokio::test]
-    async fn resume_rejects_checkpoint_with_changed_prefix() {
-        let dir = std::env::temp_dir().join(format!("ara-prefix-{:016x}", rand::random::<u64>()));
-        tokio::fs::create_dir(&dir).await.unwrap();
-        let req = Request {
-            name: "test".into(),
-            size: 4,
-            sha256: "whole-file-hash".into(),
-        };
-        let state = dir.join("checkpoint.json");
-        let record = Checkpoint {
-            size: req.size,
-            sha256: req.sha256.clone(),
-            offset: 2,
-            prefix: format!("{:x}", Sha256::digest(b"ab")),
-        };
-        tokio::fs::write(&state, serde_json::to_vec(&record).unwrap())
-            .await
-            .unwrap();
-        let partial = dir.join("data.part");
-        tokio::fs::write(&partial, b"ax").await.unwrap();
-        let mut file = tokio::fs::File::open(partial).await.unwrap();
-        let (offset, _) = resume(&mut file, &state, &req, &mut [0; 16]).await.unwrap();
-        assert_eq!(offset, 0);
-        assert!(!state.exists());
-        drop(file);
-        tokio::fs::remove_dir_all(dir).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn destination_isolation_and_lost_ack() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let dir =
-            std::env::temp_dir().join(format!("ara-isolation-{:016x}", rand::random::<u64>()));
-        let receiver_dir = dir.clone();
-        let server = tokio::spawn(async move {
-            serve_listener(listener, receiver_dir, true).await.unwrap();
-        });
-        let request = |name: &str| Request {
-            name: name.to_string(),
-            size: 3,
-            sha256: format!("{:x}", Sha256::digest(b"new")),
-        };
-        async fn offer(address: SocketAddr, req: Request) -> (TcpStream, Reply) {
-            let mut connection = TcpStream::connect(address).await.unwrap();
-            write_json(&mut connection, &req).await.unwrap();
-            let result = read_json(&mut connection).await.unwrap();
-            (connection, result)
-        }
-        async fn data(connection: &mut TcpStream) {
-            connection.write_u64(0).await.unwrap();
-            connection.write_u32(3).await.unwrap();
-            connection.write_all(b"new").await.unwrap();
-        }
-
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let (mut first, response) = offer(address, request("one")).await;
-            assert!(response.accept);
-            let (_, duplicate) = offer(address, request("one")).await;
-            assert!(!duplicate.accept && duplicate.reason.contains("busy"));
-            let (mut other, response) = offer(address, request("two")).await;
-            assert!(response.accept);
-
-            // A different application may create the destination while the transfer runs.
-            std::fs::write(dir.join("one"), b"original").unwrap();
-            data(&mut first).await;
-            assert!(!read_json::<Final, _>(&mut first).await.unwrap().ok);
-            assert_eq!(std::fs::read(dir.join("one")).unwrap(), b"original");
-
-            data(&mut other).await;
-            drop(other);
-            loop {
-                let (mut retry, response) = offer(address, request("two")).await;
-                if response.reason.contains("busy") {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                    continue;
-                }
-                assert!(response.accept);
-                assert_eq!(response.offset, 3);
-                assert!(read_json::<Final, _>(&mut retry).await.unwrap().ok);
-                break;
-            }
-            assert_eq!(std::fs::read(dir.join("two")).unwrap(), b"new");
-            assert!(!dir.join(STAGING).join("two").join("data.part").exists());
-        })
-        .await
-        .unwrap();
-        server.abort();
-        let _ = server.await;
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

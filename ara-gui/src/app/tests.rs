@@ -5,6 +5,7 @@ use super::*;
 #[test]
 fn independent_session_capabilities_and_stale_events() {
     let mut app = AraApp::empty();
+    app.phase = Phase::Connecting;
     let gen = app.gen;
     app.apply_event(Msg {
         gen,
@@ -13,15 +14,12 @@ fn independent_session_capabilities_and_stale_events() {
             room_code: String::new(),
         }),
     });
-    app.apply_event(Msg {
-        gen,
-        ev: GuiEvent::Tun(Err("permission denied".into())),
-    });
     assert_eq!(app.vip, Some(Ipv4Addr::new(10, 99, 0, 1)));
+    assert!(app.phase == Phase::Connecting);
     assert!(app.send_target().is_err());
     app.apply_event(Msg {
         gen,
-        ev: GuiEvent::Tun(Ok(())),
+        ev: GuiEvent::TunReady,
     });
     app.apply_event(Msg {
         gen,
@@ -31,7 +29,7 @@ fn independent_session_capabilities_and_stale_events() {
         gen,
         ev: GuiEvent::Rooms(app.probe, Err("unreachable".into())),
     });
-    assert!(matches!(app.tun, Some(Ok(()))));
+    assert!(app.phase == Phase::Connected && app.tun_ready);
     assert!(matches!(app.listener, Some(Err(_))));
     assert!(app.refresh_error.is_some());
     app.clear_session();
@@ -40,6 +38,48 @@ fn independent_session_capabilities_and_stale_events() {
         ev: GuiEvent::Listener(Ok(())),
     });
     assert!(app.vip.is_none() && app.listener.is_none());
+}
+
+#[test]
+fn failed_adapter_releases_session_and_preserves_room_for_retry() {
+    let mut app = AraApp::empty();
+    app.phase = Phase::Connecting;
+    let gen = app.gen;
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Ui(UiEvent::Welcome {
+            virtual_ip: Ipv4Addr::new(10, 99, 0, 1),
+            room_code: "ABC234".into(),
+        }),
+    });
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::Failed("虚拟网卡启动失败".into()),
+    });
+    app.apply_event(Msg {
+        gen,
+        ev: GuiEvent::TunReady,
+    });
+    assert!(app.phase == Phase::Idle && app.vip.is_none() && !app.tun_ready);
+    assert_eq!(app.room, "ABC234");
+    assert!(app.status_error);
+}
+
+#[test]
+fn browsing_mode_blocks_both_session_entry_points() {
+    let mut app = AraApp::empty();
+    app.can_tunnel = false;
+    app.apply_event(Msg {
+        gen: app.gen,
+        ev: GuiEvent::Rooms(app.probe, Ok(vec![])),
+    });
+    assert!(app.rooms_known && app.server_online && app.tab == Tab::Hall);
+    assert!(!app.room_actions_available());
+    for direct in [false, true] {
+        app.connect(direct);
+        assert!(app.phase == Phase::Idle && app.session.is_none());
+        assert!(app.status.contains("管理员"));
+    }
 }
 
 #[test]

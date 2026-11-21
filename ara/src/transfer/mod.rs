@@ -9,7 +9,8 @@ mod wire;
 use std::time::Duration;
 
 pub use receive::{
-    serve, serve_listener, serve_listener_with, serve_with, Acceptor, Incoming, Notify,
+    serve, serve_listener, serve_listener_events, serve_listener_with, serve_with, Acceptor,
+    Incoming, Notify, ReceiveEvent, ReceiveNotify,
 };
 pub use send::{send, send_with, SendStage};
 

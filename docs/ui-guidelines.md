@@ -1,5 +1,7 @@
 # Ara M3 Windows GUI 设计规范
 
+> 本页记录 M3 阶段的设计。当前桌面行为以 [Ara Windows 桌面交互设计](windows-desktop-design.md) 为准。
+
 > 来源：`ui-ux-pro-max`（规则/参数/配色/指南）与 `emilkowalski/skills`（动效与交互 craft）。两者均为 Web/React/Swift 语境，本文只复用其**规则与参数**，在 egui 里手写实现，不引入 Web 栈、不复制仓库进项目。
 
 ## 1. 不可妥协项

@@ -18,7 +18,7 @@ use ara::proto::{PeerInfo, RoomInfo};
 use ara::transfer::{Incoming, SendStage};
 use eframe::egui;
 
-use crate::platform::is_admin;
+use crate::{platform::is_admin, theme};
 use preferences::{load_last_access_path, load_nickname};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,11 +42,11 @@ enum GuiEvent {
     Ui(UiEvent),
     Failed(String),
     Rooms(u64, Result<Vec<RoomInfo>, String>),
-    Tun(Result<(), String>),
+    TunReady,
     Listener(Result<(), String>),
     Sending(SendStage),
     Sent(Result<(), String>),
-    Info(String),
+    Received(ara::transfer::ReceiveEvent),
     Incoming(
         Incoming,
         tokio::sync::oneshot::Sender<session::Decision>,
@@ -87,6 +87,8 @@ pub(crate) struct AraApp {
     password: String,
     nickname: String,
     create: bool,
+    can_tunnel: bool,
+    startup_prompt: bool,
     show_password: bool,
     direct_port_input: String,
     direct_peer: String,
@@ -107,28 +109,37 @@ pub(crate) struct AraApp {
     gen: u64,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
+    repaint: egui::Context,
     session: Option<session::Session>,
     probe: u64,
     refreshing: bool,
     rooms_known: bool,
     refresh_error: Option<String>,
-    tun: Option<Result<(), String>>,
+    tun_ready: bool,
     listener: Option<Result<(), String>>,
     direct_port: Option<u16>,
     direct_ready: bool,
     focus_join: bool,
+    room_return_focus: Option<egui::Id>,
+    focus_file: bool,
     sending: bool,
     send_stage: Option<SendStage>,
     send_label: String,
     send_result: String,
     close_prompt: bool,
-    tray_available: bool,
+    tray: Option<tray_icon::TrayIcon>,
+    hidden: bool,
+    notified: bool,
     previous_focus: Option<egui::Id>,
-    modal_open: bool,
+    modal_open: Option<ui::Dialog>,
     exiting: bool,
     server_online: bool,
-    connect_start: Option<std::time::Instant>,
     tab: Tab,
+    connection_tab: Tab,
+    manual_server: bool,
+    receive_result: String,
+    system_style: theme::SystemStyle,
+    style_checked: Instant,
     incoming: Option<(
         Incoming,
         tokio::sync::oneshot::Sender<session::Decision>,
@@ -148,6 +159,8 @@ impl AraApp {
             password: String::new(),
             nickname: String::new(),
             create: false,
+            can_tunnel: true,
+            startup_prompt: false,
             show_password: false,
             direct_port_input: ara::DEFAULT_PORT.to_string(),
             direct_peer: String::new(),
@@ -168,28 +181,37 @@ impl AraApp {
             gen: 0,
             tx,
             rx,
+            repaint: egui::Context::default(),
             session: None,
             probe: 0,
             refreshing: false,
             rooms_known: false,
             refresh_error: None,
-            tun: None,
+            tun_ready: false,
             listener: None,
             direct_port: None,
             direct_ready: false,
             focus_join: false,
+            room_return_focus: None,
+            focus_file: false,
             sending: false,
             send_stage: None,
             send_label: String::new(),
             send_result: String::new(),
             close_prompt: false,
-            tray_available: false,
+            tray: None,
+            hidden: false,
+            notified: false,
             previous_focus: None,
-            modal_open: false,
+            modal_open: None,
             exiting: false,
             server_online: false,
-            connect_start: None,
             tab: Tab::Connect,
+            connection_tab: Tab::Connect,
+            manual_server: false,
+            receive_result: String::new(),
+            system_style: theme::SystemStyle::default(),
+            style_checked: Instant::now(),
             incoming: None,
             recv_dir: std::env::var("USERPROFILE")
                 .map(PathBuf::from)
@@ -199,18 +221,23 @@ impl AraApp {
         }
     }
 
-    pub(crate) fn new(cjk_font: bool, tray_available: bool) -> Self {
+    pub(crate) fn new(
+        cjk_font: bool,
+        tray: Option<tray_icon::TrayIcon>,
+        repaint: egui::Context,
+    ) -> Self {
         let mut app = Self::empty();
-        app.tray_available = tray_available;
+        app.repaint = repaint;
+        app.tray = tray;
+        app.can_tunnel = is_admin();
+        app.startup_prompt = !app.can_tunnel && std::env::var_os("ARA_NO_ELEVATE").is_none();
+        app.system_style = theme::system_style();
         app.device_id = ara::client::own_public_key(None);
         app.nickname = load_nickname().unwrap_or_default();
         if let Some(path) = load_last_access_path() {
             if PathBuf::from(&path).is_file() {
                 app.load_access(PathBuf::from(path));
             }
-        }
-        if !is_admin() {
-            app.note("未以管理员身份运行：TUN 网卡不可用；请右键用管理员身份启动");
         }
         if !cjk_font {
             app.note("CJK font not found; set ARA_CJK_FONT");
@@ -264,27 +291,17 @@ impl AraApp {
                 virtual_ip,
                 room_code,
             }) => {
+                if self.vip.is_some_and(|vip| vip != virtual_ip) {
+                    self.clear_session();
+                    self.error("虚拟 IP 已改变，请重新连接");
+                    return;
+                }
                 self.vip = Some(virtual_ip);
-                self.phase = Phase::Connected;
-                self.connect_start = None;
-                self.status_error = false;
-                if room_code.is_empty() {
-                    self.status = "离线直连".into();
-                    self.transfer_target = self.direct_peer_vip.trim().to_string();
-                } else {
-                    self.room_code = room_code.clone();
-                    self.room = room_code.clone();
-                    self.show_password = false;
-                    if self.tab == Tab::Room {
-                        self.tab = Tab::Hall;
-                    }
-                    self.status = format!("已加入房间 {room_code}");
-                }
-                let s = self.status.clone();
-                self.note(s);
                 if !room_code.is_empty() {
-                    self.refresh_rooms();
+                    self.room.clone_from(&room_code);
                 }
+                self.room_code = room_code;
+                self.complete_connection();
             }
             GuiEvent::Ui(UiEvent::Peers(peers)) => {
                 if peers != self.members {
@@ -305,10 +322,16 @@ impl AraApp {
                 self.error(format!("被服务器移出：{reason}"));
             }
             GuiEvent::Ui(UiEvent::DirectBound(port)) => self.direct_port = Some(port),
-            GuiEvent::Ui(UiEvent::DirectPeer(ready)) => self.direct_ready = ready,
+            GuiEvent::Ui(UiEvent::DirectPeer(ready)) => {
+                self.direct_ready = ready;
+                if ready && self.transfer_target.is_empty() {
+                    self.transfer_target = self.direct_peer_vip.trim().to_string();
+                }
+            }
             GuiEvent::Failed(s) => {
                 self.clear_session();
                 self.error(s);
+                self.focus_join = self.tab == Tab::Room;
             }
             GuiEvent::Rooms(probe, result) if probe == self.probe => {
                 self.refreshing = false;
@@ -334,16 +357,9 @@ impl AraApp {
                 }
             }
             GuiEvent::Rooms(..) => {}
-            GuiEvent::Tun(result) => {
-                if result.is_err() {
-                    self.listener = None;
-                    self.incoming = None;
-                    if self.sending {
-                        self.sending = false;
-                        self.send_result = "发送已停止：虚拟网卡不可用".into();
-                    }
-                }
-                self.tun = Some(result);
+            GuiEvent::TunReady => {
+                self.tun_ready = true;
+                self.complete_connection();
             }
             GuiEvent::Listener(result) => self.listener = Some(result),
             GuiEvent::Sending(stage) => {
@@ -368,7 +384,20 @@ impl AraApp {
                     Err(e) => self.send_result = format!("发送失败：{e}"),
                 }
             }
-            GuiEvent::Info(s) => self.note(s),
+            GuiEvent::Received(event) => {
+                self.receive_result = match event {
+                    ara::transfer::ReceiveEvent::Rejected {
+                        name,
+                        reason: "acceptance timed out",
+                    } => format!("已超时拒绝：{name}"),
+                    ara::transfer::ReceiveEvent::Rejected {
+                        name,
+                        reason: "rejected",
+                    } => format!("已拒绝：{name}"),
+                    event => event.to_string(),
+                };
+                self.note(self.receive_result.clone());
+            }
             GuiEvent::Incoming(req, reply, deadline) => {
                 if reply.is_closed() || Instant::now() >= deadline {
                     let _ = reply.send(Err("acceptance timed out"));
@@ -383,5 +412,27 @@ impl AraApp {
                 }
             }
         }
+    }
+
+    fn complete_connection(&mut self) {
+        if self.phase != Phase::Connecting || self.vip.is_none() || !self.tun_ready {
+            return;
+        }
+        self.phase = Phase::Connected;
+        self.status_error = false;
+        self.show_password = false;
+        self.status = if self.room_code.is_empty() {
+            "正在等待直连对端".into()
+        } else {
+            if self.tab == Tab::Room {
+                self.tab = Tab::Hall;
+            }
+            if self.connection_tab == Tab::Room {
+                self.connection_tab = Tab::Hall;
+            }
+            self.refresh_rooms();
+            format!("已加入房间 {}", self.room_code)
+        };
+        self.note(self.status.clone());
     }
 }

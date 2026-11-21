@@ -1,64 +1,108 @@
+use std::{net::IpAddr, path::PathBuf};
+
 use eframe::egui;
 
-use std::path::PathBuf;
-
-use super::{section_card, theme, AraApp, FIELD_W};
+use super::{copy_button, file_label, primary, section, status_label, AraApp, Phase};
 use crate::app::session;
 
 impl AraApp {
     pub(super) fn ui_transfer(&mut self, ui: &mut egui::Ui) {
-        section_card(ui, "发送文件", 0.0, |ui| {
-            egui::Grid::new("transfer_form")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    let label = ui.label("目标虚拟 IP 地址");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.transfer_target)
-                            .desired_width(FIELD_W)
-                            .hint_text("10.99.0.2"),
-                    )
-                    .labelled_by(label.id);
-                    ui.end_row();
-                    ui.label("文件");
-                    let full = self.transfer_file.clone();
-                    let label = if full.is_empty() {
-                        "选择文件…".to_owned()
-                    } else {
-                        PathBuf::from(&full)
-                            .file_name()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or(full.clone())
-                    };
-                    let hover = if full.is_empty() {
-                        "点击选择文件".to_owned()
-                    } else {
-                        full.clone()
-                    };
-                    if ui
-                        .add(egui::Button::new(label).truncate())
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        if let Some(path) = rfd::FileDialog::new().pick_file() {
-                            self.transfer_file = path.to_string_lossy().into_owned();
+        section(ui, "发送文件", |ui| {
+            ui.label("收件人");
+            let current = self
+                .transfer_target
+                .parse::<IpAddr>()
+                .ok()
+                .map(|ip| self.recipient_label(ip))
+                .unwrap_or_else(|| "选择成员".into());
+            if !self.members.is_empty() {
+                egui::ComboBox::from_id_salt("recipients")
+                    .selected_text(file_label(&current))
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for peer in &self.members {
+                            let ip = peer.virtual_ip.to_string();
+                            let name = self.recipient_label(peer.virtual_ip.into());
+                            ui.selectable_value(&mut self.transfer_target, ip, name);
                         }
-                    }
-                    ui.end_row();
-                    let label = ui.label("接收目录");
-                    let path = self.recv_dir.display().to_string();
-                    ui.add(egui::TextEdit::singleline(&mut path.as_str()).desired_width(FIELD_W))
-                        .labelled_by(label.id);
-                    ui.end_row();
+                    });
+            }
+            ui.collapsing("手动填写虚拟 IP", |ui| {
+                let label = ui.label("收件人的虚拟 IP");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.transfer_target)
+                        .desired_width(240.0)
+                        .hint_text("10.99.0.2"),
+                )
+                .labelled_by(label.id);
+            });
+            if self.members.is_empty() && !self.transfer_target.is_empty() {
+                ui.add(egui::Label::new(current).wrap().selectable(true));
+            }
+            let file = PathBuf::from(&self.transfer_file);
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            if !name.is_empty() {
+                ui.add(egui::Label::new(file_label(&name)).wrap().selectable(true));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let picker = ui.button(if name.is_empty() {
+                    "选择文件…"
+                } else {
+                    "更换文件…"
                 });
-            ui.add_space(8.0);
+                if self.focus_file && ui.is_enabled() {
+                    picker.request_focus();
+                    self.focus_file = false;
+                }
+                if picker.clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_file() {
+                        self.transfer_file = path.to_string_lossy().into_owned();
+                    }
+                }
+                if name.is_empty() {
+                    ui.label("也可将文件拖入此页。");
+                }
+            });
+            if !name.is_empty() {
+                ui.collapsing("查看完整文件名和路径", |ui| {
+                    ui.add(
+                        egui::Label::new(&self.transfer_file)
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            }
+
+            let target = self.send_target();
+            let send = primary(ui, "发送文件", target.is_ok());
+            if send.clicked() {
+                self.send_file();
+            }
+            if let Err(reason) = target {
+                ui.ctx()
+                    .accesskit_node_builder(send.id, |node| node.set_description(reason));
+                if !self.sending {
+                    ui.label(reason);
+                }
+            }
+            if !self.send_result.is_empty() {
+                ui.separator();
+                ui.add(egui::Label::new(&self.send_label).wrap().selectable(true));
+                status_label(ui, &self.send_result);
+            }
+        });
+
+        section(ui, "接收文件", |ui| {
             match &self.listener {
                 Some(Ok(())) => {
-                    ui.label("接收监听就绪");
+                    ui.label("可接收文件");
                 }
                 Some(Err(error)) => {
-                    ui.colored_label(theme::DANGER, format!("接收暂停：{error}"));
-                    if ui.button("重试监听").clicked() {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        format!("可发送 · 接收暂停：{error}"),
+                    );
+                    if ui.button("重试接收").clicked() {
                         if let Some(session) = &self.session {
                             let _ = session.requests.send(session::Request::RetryListener);
                             self.listener = None;
@@ -66,66 +110,40 @@ impl AraApp {
                     }
                 }
                 None => {
-                    ui.weak("接收监听未就绪");
+                    ui.label(if self.tun_ready {
+                        "正在启动接收监听…"
+                    } else {
+                        "连接后可接收文件"
+                    });
                 }
             }
-            let target = self.send_target();
-            if ui
-                .add_enabled(target.is_ok(), egui::Button::new("发送文件"))
-                .clicked()
-            {
-                self.send_file();
-            }
-            if let Err(reason) = target {
-                if !self.sending {
-                    ui.label(reason);
+            let path = self.recv_dir.to_string_lossy().into_owned();
+            ui.add(
+                egui::Label::new(format!("保存到 {path}"))
+                    .wrap()
+                    .selectable(true),
+            );
+            ui.horizontal_wrapped(|ui| {
+                copy_button(ui, "复制接收目录", &path);
+                if ui
+                    .add_enabled(
+                        self.phase == Phase::Idle,
+                        egui::Button::new("选择接收目录…"),
+                    )
+                    .on_disabled_hover_text("退出当前连接后可以更改接收目录")
+                    .clicked()
+                {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_directory(&self.recv_dir)
+                        .pick_folder()
+                    {
+                        self.recv_dir = path;
+                    }
                 }
-            }
-            if !self.send_result.is_empty() {
-                ui.add(egui::Label::new(&self.send_label).wrap());
-                ui.add(egui::Label::new(&self.send_result).wrap());
+            });
+            if !self.receive_result.is_empty() {
+                status_label(ui, &self.receive_result);
             }
         });
-
-        let members_h = (ui.available_height() - 10.0).max(120.0);
-        section_card(
-            ui,
-            "成员（点击填入目标虚拟 IP 地址）",
-            members_h,
-            |ui| {
-                if self.members.is_empty() {
-                    ui.weak(if self.room_code.is_empty() {
-                        "加入房间后显示成员"
-                    } else {
-                        "暂无其他成员"
-                    });
-                } else {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        let members = self.members.clone();
-                        for p in &members {
-                            let name = if p.nickname.is_empty() {
-                                "(未命名)"
-                            } else {
-                                p.nickname.as_str()
-                            };
-                            ui.horizontal(|ui| {
-                                let selected = self.transfer_target == p.virtual_ip.to_string();
-                                let label = format!("{} · {}", name, p.virtual_ip);
-                                if ui
-                                    .add(egui::Button::new(label).selected(selected).truncate())
-                                    .clicked()
-                                {
-                                    self.transfer_target = p.virtual_ip.to_string();
-                                }
-                                if ui.button("复制 ID").clicked() {
-                                    ui.ctx().copy_text(p.public_key.clone());
-                                    self.note("已复制成员 ID");
-                                }
-                            });
-                        }
-                    });
-                }
-            },
-        );
     }
 }

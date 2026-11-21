@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use ara::config::ResolvedConfig;
-use ara::transfer::{self, Acceptor, Notify};
+use ara::transfer::{self, Acceptor, ReceiveNotify};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{GuiEvent, Msg};
@@ -25,7 +25,13 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub fn start(cfg: ResolvedConfig, dir: PathBuf, gen: u64, tx: Sender<Msg>) -> Result<Self> {
+    pub fn start(
+        cfg: ResolvedConfig,
+        dir: PathBuf,
+        gen: u64,
+        tx: Sender<Msg>,
+        repaint: eframe::egui::Context,
+    ) -> Result<Self> {
         let (stop, stopped) = oneshot::channel();
         let (requests, rx) = mpsc::unbounded_channel();
         let thread = std::thread::Builder::new()
@@ -33,6 +39,7 @@ impl Session {
             .spawn(move || {
                 let emit = move |ev| {
                     let _ = tx.send(Msg { gen, ev });
+                    repaint.request_repaint();
                 };
                 let result = tokio::runtime::Runtime::new().and_then(|rt| {
                     let result = rt.block_on(async {
@@ -95,21 +102,14 @@ async fn run(
                 .await
                 .context("加入房间超时")?
                 .context("未分配虚拟 IP 地址")?;
-            let device = match ara::device::open(vip) {
-                Ok(device) => device,
-                Err(error) => {
-                    emit(GuiEvent::Tun(Err(format!("{error:#}"))));
-                    return std::future::pending().await;
-                }
-            };
-            emit(GuiEvent::Tun(Ok(())));
+            let device = ara::device::open(vip).context("虚拟网卡启动失败")?;
+            emit(GuiEvent::TunReady);
             tokio::select! {
                 result = ara::device::forward(device, from_tx, to_rx) => {
-                    emit(GuiEvent::Tun(Err(format!("虚拟网卡已停止：{result:?}"))));
+                    anyhow::bail!("虚拟网卡已停止：{result:?}");
                 }
-                _ = transfers(vip, dir, rx, emit) => {}
+                _ = transfers(vip, dir, rx, emit) => anyhow::bail!("文件传输会话已结束")
             }
-            std::future::pending().await
         } => result,
         _ = async {
             while let Some(event) = incoming.recv().await {
@@ -140,12 +140,13 @@ async fn transfers(
         })
     });
     let notify_event = emit.clone();
-    let notify: Notify = Arc::new(move |s| notify_event(GuiEvent::Info(s)));
+    let notify: ReceiveNotify = Arc::new(move |event| notify_event(GuiEvent::Received(event)));
 
     let listen = || async {
         let listener = tokio::net::TcpListener::bind((vip, transfer::TRANSFER_PORT)).await?;
         emit(GuiEvent::Listener(Ok(())));
-        transfer::serve_listener_with(listener, dir.clone(), acceptor.clone(), notify.clone()).await
+        transfer::serve_listener_events(listener, dir.clone(), acceptor.clone(), notify.clone())
+            .await
     };
     let mut listener = Some(Box::pin(listen()));
     let mut sending = tokio::task::JoinSet::new();

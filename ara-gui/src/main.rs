@@ -9,13 +9,21 @@ mod theme;
 
 use app::AraApp;
 use eframe::egui;
-use platform::{ensure_admin, make_tray_icon, setup_tray_events, ICON_RGBA};
+use platform::{make_tray_icon, setup_tray_events, ICON_RGBA};
 use theme::{setup_fonts, setup_visuals};
 
 fn main() -> eframe::Result<()> {
-    ensure_admin();
-    let _instance = single_instance::SingleInstance::new("ara-gui").ok();
-    if let Some(instance) = &_instance {
+    let mut instance = single_instance::SingleInstance::new("ara-gui").ok();
+    if platform::is_admin() && std::env::args_os().any(|arg| arg == "--elevated-restart") {
+        for _ in 0..40 {
+            if !instance.as_ref().is_some_and(|lock| !lock.is_single()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            instance = single_instance::SingleInstance::new("ara-gui").ok();
+        }
+    }
+    if let Some(instance) = &instance {
         if !instance.is_single() {
             return Ok(());
         }
@@ -33,15 +41,14 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     let tray = make_tray_icon();
-    let tray_available = tray.is_some();
     setup_tray_events();
     eframe::run_native(
         "Ara",
         options,
         Box::new(move |cc| {
             let cjk = setup_fonts(&cc.egui_ctx);
-            setup_visuals(&cc.egui_ctx);
-            Ok(Box::new(AraApp::new(cjk, tray_available)))
+            setup_visuals(&cc.egui_ctx, theme::system_style());
+            Ok(Box::new(AraApp::new(cjk, tray, cc.egui_ctx.clone())))
         }),
     )
 }

@@ -1,111 +1,228 @@
 use eframe::egui;
 
-use super::{section_card, theme, AraApp, Tab};
+use super::{copy_button, primary, section, status_label, AraApp, Phase, Tab};
 
 impl AraApp {
     pub(super) fn ui_hall(&mut self, ui: &mut egui::Ui) {
-        if !self.rooms_known && !self.server_online && !self.refreshing {
-            ui.label("连接信令服务器后可查看、创建和加入房间。");
-            if ui.button("前往连接服务器").clicked() {
-                self.tab = Tab::Connect;
-            }
+        if self.phase == Phase::Connected {
+            self.ui_active_room(ui);
             return;
         }
-        let room_actions = self.room_actions_available();
-        if self.phase != super::Phase::Idle {
-            ui.label("加入其他房间前，请先结束当前连接。");
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(room_actions, egui::Button::new("创建房间"))
-                .clicked()
-            {
-                self.select_room(true, None);
-            }
-            if ui
-                .add_enabled(room_actions, egui::Button::new("输入房间号加入"))
-                .clicked()
-            {
-                self.select_room(false, None);
-            }
-        });
-        ui.add_space(10.0);
-
-        let list_h = (ui.available_height() - 10.0).max(140.0);
-        ui.columns(2, |cols| {
-            section_card(&mut cols[0], "", list_h, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("房间列表");
-                    if ui
-                        .add_enabled(!self.refreshing, egui::Button::new("刷新"))
-                        .clicked()
-                    {
-                        self.refresh_rooms();
-                    }
-                });
-                if self.refreshing {
-                    ui.label("正在获取房间…");
-                } else if let Some(error) = &self.refresh_error {
-                    ui.colored_label(theme::DANGER, format!("刷新失败：{error}"));
-                    if self.rooms_known {
-                        ui.weak("下方为上次查询结果");
-                    }
-                } else if self.rooms.is_empty() {
-                    ui.weak(if self.rooms_known {
-                        "暂无公开房间"
-                    } else {
-                        "尚未获取房间"
-                    });
+        let actions_enabled = self.room_actions_available();
+        section(ui, "房间大厅", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let create = primary(ui, "创建房间", actions_enabled);
+                if create.clicked() {
+                    self.room_return_focus = Some(create.id);
+                    self.select_room(true, None);
                 }
-                if !self.rooms.is_empty() {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        let rooms = self.rooms.clone();
-                        for r in &rooms {
-                            let label =
-                                format!("{}   {}   {}/{}", r.code, r.creator, r.members, r.limit);
-                            if ui
-                                .add_enabled(
-                                    room_actions && r.members < r.limit,
-                                    egui::Button::new(label).truncate(),
-                                )
-                                .clicked()
-                            {
-                                self.select_room(false, Some(r.code.clone()));
-                            }
-                        }
-                    });
+                let join = ui.add_enabled(actions_enabled, egui::Button::new("输入房间号加入"));
+                if join.clicked() {
+                    self.room_return_focus = Some(join.id);
+                    self.select_room(false, None);
+                }
+                if ui
+                    .add_enabled(!self.refreshing, egui::Button::new("刷新"))
+                    .clicked()
+                {
+                    self.refresh_rooms();
+                }
+                if ui.button("服务器设置").clicked() {
+                    self.tab = Tab::Connect;
+                }
+                if ui.button("离线直连").clicked() {
+                    self.tab = Tab::Direct;
                 }
             });
-            section_card(&mut cols[1], "成员", list_h, |ui| {
-                if self.members.is_empty() {
-                    ui.weak(if self.room_code.is_empty() {
-                        "加入房间后显示在线成员"
-                    } else {
-                        "暂无其他成员"
-                    });
+            if self.refreshing {
+                status_label(ui, "正在获取房间…");
+            } else if let Some(error) = &self.refresh_error {
+                ui.colored_label(ui.visuals().error_fg_color, format!("刷新失败：{error}"));
+                if self.rooms_known {
+                    ui.label("下方为上次查询结果");
+                }
+            } else if self.rooms.is_empty() {
+                ui.label(if self.rooms_known {
+                    "暂无公开房间"
                 } else {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for peer in self.members.clone() {
-                            let name = if peer.nickname.is_empty() {
-                                "未命名"
-                            } else {
-                                &peer.nickname
-                            };
-                            ui.horizontal(|ui| {
-                                let label = format!("{name} · {}", peer.virtual_ip);
-                                if ui.add(egui::Button::new(label).truncate()).clicked() {
-                                    self.transfer_target = peer.virtual_ip.to_string();
-                                    self.tab = Tab::Transfer;
-                                }
-                                if ui.button("复制设备公钥").clicked() {
-                                    ui.ctx().copy_text(peer.public_key.clone());
-                                    self.note("已复制设备公钥");
-                                }
-                            });
+                    "尚未获取房间"
+                });
+            }
+
+            let button_width = ui.spacing().interact_size.y * 3.5;
+            let compact = ui.available_width() < button_width * 4.0;
+            let rooms = &self.rooms;
+            let mut join = None;
+            for room in rooms {
+                let full = room.members >= room.limit;
+                ui.push_id(&room.code, |ui| {
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_sized(
+                            [button_width, 0.0],
+                            egui::Label::new(egui::RichText::new(&room.code).monospace())
+                                .selectable(true),
+                        );
+                        let count = if full {
+                            format!("已满 {}/{}", room.members, room.limit)
+                        } else {
+                            format!("{}/{}", room.members, room.limit)
+                        };
+                        ui.add_sized([button_width, 0.0], egui::Label::new(count));
+                        if !compact {
+                            ui.add_sized(
+                                [(ui.available_width() - button_width - 12.0).max(40.0), 0.0],
+                                egui::Label::new(room_creator(&room.creator)).truncate(),
+                            );
                         }
+                        ui.push_id("join", |ui| {
+                            let button = ui.add_enabled(
+                                actions_enabled && !full,
+                                egui::Button::new(format!("加入 {}", room.code)),
+                            );
+                            if button.clicked() {
+                                join = Some((room.code.clone(), button.id));
+                            }
+                        });
                     });
+                    ui.collapsing(format!("{} 的详情", room.code), |ui| {
+                        ui.add(
+                            egui::Label::new(format!("创建者 · {}", room_creator(&room.creator)))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+                });
+            }
+            if let Some((code, id)) = join {
+                self.room_return_focus = Some(id);
+                self.select_room(false, Some(code));
+            }
+        });
+    }
+
+    fn ui_active_room(&mut self, ui: &mut egui::Ui) {
+        if self.room_code.is_empty() {
+            self.ui_direct(ui);
+            return;
+        }
+        section(ui, &format!("房间 {}", self.room_code), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                copy_button(ui, "复制房间号", &self.room_code);
+                if ui
+                    .add_enabled(!self.refreshing, egui::Button::new("刷新房间列表"))
+                    .clicked()
+                {
+                    self.refresh_rooms();
                 }
             });
+            self.ui_connection_details(ui);
+            ui.separator();
+            ui.strong("在线成员");
+            if self.members.is_empty() {
+                ui.label("暂无其他在线成员");
+            }
+            let mut recipient = None;
+            for peer in &self.members {
+                ui.push_id(&peer.public_key, |ui| {
+                    ui.separator();
+                    ui.add(
+                        egui::Label::new(self.recipient_label(peer.virtual_ip.into()))
+                            .wrap()
+                            .selectable(true),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(format!("发文件给 {}", peer.virtual_ip)).clicked() {
+                            recipient = Some(peer.virtual_ip);
+                        }
+                        copy_button(
+                            ui,
+                            &format!("复制 {} 的设备公钥", peer.virtual_ip),
+                            &peer.public_key,
+                        );
+                    });
+                });
+            }
+            if let Some(ip) = recipient {
+                self.transfer_target = ip.to_string();
+                self.connection_tab = Tab::Hall;
+                self.focus_file = true;
+                self.tab = Tab::Transfer;
+            }
         });
+    }
+
+    pub(super) fn ui_connection_details(&self, ui: &mut egui::Ui) {
+        ui.collapsing("连接详情", |ui| {
+            if !self.room_code.is_empty() {
+                ui.add(egui::Label::new(&self.server).wrap().selectable(true));
+            }
+            if let Some(vip) = self.vip {
+                ui.label(format!("本机虚拟 IP · {vip}"));
+            }
+            if let Some(port) = self.direct_port {
+                ui.label(format!("实际监听 UDP 端口 · {port}"));
+            }
+            if self.tun_ready {
+                ui.label("虚拟网卡就绪");
+            }
+            copy_button(ui, "复制本机设备公钥", &self.device_id);
+        });
+    }
+}
+
+fn room_creator(creator: &str) -> &str {
+    if creator.is_empty() {
+        "未命名"
+    } else {
+        creator
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme;
+
+    #[test]
+    fn oversized_creator_leaves_room_capacity_and_action_reachable() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::setup_visuals(&ctx, theme::SystemStyle::for_test(225));
+        theme::setup_fonts(&ctx);
+        let mut app = AraApp::empty();
+        app.server_online = true;
+        app.rooms.push(ara::proto::RoomInfo {
+            code: "ABC234".into(),
+            creator: "上海设备联调与部署交接小组－".repeat(8),
+            creator_id: String::new(),
+            members: 8,
+            limit: 8,
+        });
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.ui_hall(ui));
+            },
+        );
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let control = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.name() == Some("加入 ABC234"))
+            .unwrap()
+            .1
+            .clone();
+        assert!(control.is_disabled());
+        assert!(control.bounds().unwrap().x1 <= 640.0);
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.value() == Some("已满 8/8") || node.name() == Some("已满 8/8")
+        }));
     }
 }

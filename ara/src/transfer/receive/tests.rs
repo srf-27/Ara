@@ -41,6 +41,19 @@ async fn resume_rejects_checkpoint_with_changed_prefix() {
 }
 
 #[tokio::test]
+async fn saved_result_survives_broken_acknowledgement() {
+    let (mut local, remote) = tokio::io::duplex(16);
+    drop(remote);
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let notify: ReceiveNotify = Arc::new(move |event| events.send(event).unwrap());
+    finish(&mut local, "received.txt", &notify, Ok(()))
+        .await
+        .unwrap();
+    assert!(matches!(received.try_recv(), Ok(ReceiveEvent::Saved(name)) if name == "received.txt"));
+    assert!(received.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn destination_isolation_and_lost_ack() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

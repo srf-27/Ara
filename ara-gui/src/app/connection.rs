@@ -1,7 +1,7 @@
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use ara::config::{AccessFile, ResolvedConfig};
@@ -48,12 +48,13 @@ impl AraApp {
         self.password.clear();
         self.show_password = false;
         self.focus_join = false;
+        self.room_return_focus = None;
         self.status = "尚未连接信令服务器".into();
         self.status_error = false;
     }
 
     pub(super) fn room_actions_available(&self) -> bool {
-        self.server_online && self.phase == Phase::Idle
+        self.can_tunnel && self.server_online && self.phase == Phase::Idle
     }
 
     pub(super) fn select_room(&mut self, create: bool, code: Option<String>) {
@@ -91,6 +92,7 @@ impl AraApp {
         let server = self.server.trim().to_string();
         let access = self.access.clone();
         let tx = self.tx.clone();
+        let repaint = self.repaint.clone();
         let gen = self.gen;
         std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<_> {
@@ -112,6 +114,7 @@ impl AraApp {
                 gen,
                 ev: GuiEvent::Rooms(probe, result.map_err(|e| format!("{e:#}"))),
             });
+            repaint.request_repaint();
         });
     }
 
@@ -134,7 +137,7 @@ impl AraApp {
     pub(super) fn clear_session(&mut self) {
         self.incoming = None;
         self.session = None;
-        self.tun = None;
+        self.tun_ready = false;
         self.listener = None;
         self.direct_port = None;
         self.direct_ready = false;
@@ -145,7 +148,6 @@ impl AraApp {
         self.sending = false;
         self.gen = self.gen.wrapping_add(1);
         self.phase = Phase::Idle;
-        self.connect_start = None;
         self.room_code.clear();
         self.vip = None;
         self.members.clear();
@@ -153,6 +155,10 @@ impl AraApp {
 
     pub(super) fn connect(&mut self, direct: bool) {
         if self.phase != Phase::Idle {
+            return;
+        }
+        if !self.can_tunnel {
+            self.error("请以管理员身份启动以启用虚拟网卡");
             return;
         }
         if !direct && !self.room_actions_available() {
@@ -270,11 +276,16 @@ impl AraApp {
             cfg.create_room = self.create;
         }
 
-        match session::Session::start(cfg, self.recv_dir.clone(), self.gen, self.tx.clone()) {
+        match session::Session::start(
+            cfg,
+            self.recv_dir.clone(),
+            self.gen,
+            self.tx.clone(),
+            self.repaint.clone(),
+        ) {
             Ok(session) => {
                 self.session = Some(session);
                 self.phase = Phase::Connecting;
-                self.connect_start = Some(Instant::now());
                 self.status_error = false;
                 self.status = "连接中…".into();
             }

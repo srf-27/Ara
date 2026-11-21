@@ -7,7 +7,7 @@ use super::{session, AraApp, Phase};
 
 impl AraApp {
     pub(super) fn send_target(&self) -> Result<SocketAddr, &'static str> {
-        if self.phase != Phase::Connected || !matches!(self.tun, Some(Ok(()))) {
+        if !self.can_tunnel || self.phase != Phase::Connected || !self.tun_ready {
             return Err("连接并启用虚拟网卡后可以发送");
         }
         if self.sending {
@@ -37,7 +37,7 @@ impl AraApp {
             self.send_label = format!(
                 "{} → {}",
                 file.file_name().unwrap_or_default().to_string_lossy(),
-                addr.ip()
+                self.recipient_label(addr.ip())
             );
             self.send_stage = None;
             self.send_result = "正在准备文件…".into();
@@ -48,6 +48,17 @@ impl AraApp {
             if !self.sending {
                 self.send_result = "发送失败：会话已结束".into();
             }
+        }
+    }
+
+    pub(super) fn recipient_label(&self, ip: IpAddr) -> String {
+        match self
+            .members
+            .iter()
+            .find(|peer| IpAddr::V4(peer.virtual_ip) == ip)
+        {
+            Some(peer) if !peer.nickname.is_empty() => format!("{} · {ip}", peer.nickname),
+            _ => ip.to_string(),
         }
     }
 }

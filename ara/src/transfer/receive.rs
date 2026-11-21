@@ -78,7 +78,24 @@ pub type Acceptor = Arc<
     dyn Fn(Incoming) -> BoxFuture<'static, std::result::Result<(), &'static str>> + Send + Sync,
 >;
 /// Progress lines for the receiver's UI or console.
+pub enum ReceiveEvent {
+    Saved(String),
+    Rejected { name: String, reason: &'static str },
+    Failed(String),
+}
+
+impl std::fmt::Display for ReceiveEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Saved(name) => write!(f, "接收完成：{name}（SHA-256 校验通过）"),
+            Self::Rejected { name, reason } => write!(f, "未接收：{name}（{reason}）"),
+            Self::Failed(error) => write!(f, "传输失败：{error}"),
+        }
+    }
+}
+
 pub type Notify = Arc<dyn Fn(String) + Send + Sync>;
+pub type ReceiveNotify = Arc<dyn Fn(ReceiveEvent) + Send + Sync>;
 
 fn cli_acceptor(auto_accept: bool) -> Acceptor {
     Arc::new(move |req| {
@@ -123,6 +140,21 @@ pub async fn serve_listener_with(
     accept: Acceptor,
     notify: Notify,
 ) -> Result<()> {
+    serve_listener_events(
+        listener,
+        dir,
+        accept,
+        Arc::new(move |event| notify(event.to_string())),
+    )
+    .await
+}
+
+pub async fn serve_listener_events(
+    listener: TcpListener,
+    dir: PathBuf,
+    accept: Acceptor,
+    notify: ReceiveNotify,
+) -> Result<()> {
     let mut transfers = tokio::task::JoinSet::new();
     loop {
         let (stream, source) = tokio::select! {
@@ -134,7 +166,7 @@ pub async fn serve_listener_with(
         let notify = notify.clone();
         transfers.spawn(async move {
             if let Err(e) = handle(stream, source, dir, &accept, &notify).await {
-                notify(format!("传输失败：{e:#}"));
+                notify(ReceiveEvent::Failed(format!("{e:#}")));
             }
         });
     }
@@ -161,7 +193,7 @@ async fn handle(
     source: SocketAddr,
     dir: PathBuf,
     accept: &Acceptor,
-    notify: &Notify,
+    notify: &ReceiveNotify,
 ) -> Result<()> {
     let req: Request = tokio::time::timeout(IO_TIMEOUT, read_json(&mut stream)).await??;
     let name = sanitize(&req.name)?;
@@ -210,7 +242,7 @@ async fn handle(
     })
     .await
     {
-        notify(format!("未接收：{name}（{reason}）"));
+        notify(ReceiveEvent::Rejected { name, reason });
         return reply(&mut stream, Err(reason)).await;
     }
     if !already_saved {
@@ -224,14 +256,14 @@ async fn handle(
 }
 
 async fn finish(
-    stream: &mut TcpStream,
+    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
     name: &str,
-    notify: &Notify,
+    notify: &ReceiveNotify,
     result: Result<()>,
 ) -> Result<()> {
     let reason = match &result {
         Ok(()) => {
-            notify(format!("接收完成：{name}（SHA-256 校验通过）"));
+            notify(ReceiveEvent::Saved(name.to_owned()));
             String::new()
         }
         Err(e) => format!("{e:#}"),
@@ -242,7 +274,10 @@ async fn finish(
     };
     let ack = write_json(stream, &response).await;
     result?;
-    ack
+    if let Err(error) = ack {
+        tracing::warn!("file saved, but the final transfer acknowledgement failed: {error:#}");
+    }
+    Ok(())
 }
 
 async fn create_staging_dir(path: &Path) -> Result<()> {
@@ -263,7 +298,7 @@ async fn receive(
     req: &Request,
     staging: &Path,
     path: &Path,
-    notify: &Notify,
+    notify: &ReceiveNotify,
     name: &str,
 ) -> Result<()> {
     let partial = staging.join("data.part");

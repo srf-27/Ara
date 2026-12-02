@@ -313,44 +313,46 @@ mod tests {
 
     use super::*;
 
+    async fn register(
+        url: &str,
+        network: &str,
+        room_code: &str,
+        create_room: bool,
+    ) -> (WebSocketStream<MaybeTlsStream<TcpStream>>, Message) {
+        let (mut client, _) = connect_async(url).await.unwrap();
+        client
+            .send(WsMessage::Text(proto::encode(&Message::Register {
+                network: network.into(),
+                secret: String::new(),
+                public_key: "same-device".into(),
+                candidates: vec![],
+                tcp: vec![],
+                symmetric: false,
+                room_code: room_code.into(),
+                room_password: String::new(),
+                access_token: String::new(),
+                nickname: String::new(),
+                create_room,
+            })))
+            .await
+            .unwrap();
+        let first = client.next().await.unwrap().unwrap().into_text().unwrap();
+        (client, proto::decode(&first).unwrap())
+    }
+
     #[tokio::test]
     async fn old_socket_cannot_remove_the_reconnected_member() {
-        async fn register(
-            url: &str,
-            network: &str,
-        ) -> (WebSocketStream<MaybeTlsStream<TcpStream>>, Message) {
-            let (mut client, _) = connect_async(url).await.unwrap();
-            client
-                .send(WsMessage::Text(proto::encode(&Message::Register {
-                    network: network.into(),
-                    secret: String::new(),
-                    public_key: "same-device".into(),
-                    candidates: vec![],
-                    tcp: vec![],
-                    symmetric: false,
-                    room_code: String::new(),
-                    room_password: String::new(),
-                    access_token: String::new(),
-                    nickname: String::new(),
-                    create_room: false,
-                })))
-                .await
-                .unwrap();
-            let first = client.next().await.unwrap().unwrap().into_text().unwrap();
-            (client, proto::decode(&first).unwrap())
-        }
-
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(crate::serve(listener, None, None, None));
 
         tokio::time::timeout(Duration::from_secs(5), async {
-            let (mut old, first) = register(&url, "example").await;
-            let (_current, second) = register(&url, "example").await;
+            let (mut old, first) = register(&url, "example", "", false).await;
+            let (_current, second) = register(&url, "example", "", false).await;
             assert!(matches!(first, Message::Welcome { .. }));
             assert_eq!(first, second);
             while matches!(old.next().await, Some(Ok(WsMessage::Text(_)))) {}
-            let (_, rooms) = register(&url, "").await;
+            let (_, rooms) = register(&url, "", "", false).await;
             let Message::RoomList { rooms } = rooms else {
                 panic!("expected room list")
             };
@@ -360,5 +362,46 @@ mod tests {
         .await
         .unwrap();
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn room_codes_and_snapshots_are_cleared_on_start_and_last_disconnect() {
+        let dir = std::env::temp_dir().join(format!("ara-rooms-{}", crate::state::random_hex(8)));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("state.json");
+        std::fs::write(
+            &path,
+            r#"[{"network":"OLD234","public_key":"old","virtual_ip":"10.99.0.1"},{"network":"OLD235","public_key":"old","virtual_ip":"10.99.0.1","expires_at":{"secs_since_epoch":4102444800,"nanos_since_epoch":0}}]"#,
+        )
+        .unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(crate::serve(listener, None, Some(path.clone()), None));
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let missing = Message::Error {
+                reason: "room does not exist".into(),
+            };
+            for old in ["OLD234", "OLD235"] {
+                assert_eq!(register(&url, "", old, false).await.1, missing);
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+            let (creator, welcome) = register(&url, "", "", true).await;
+            let Message::Welcome { room_code, .. } = welcome else {
+                panic!("expected a new room")
+            };
+            while !std::fs::read_to_string(&path).unwrap().contains(&room_code) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            drop(creator);
+            while std::fs::read_to_string(&path).unwrap() != "[]" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(register(&url, "", &room_code, false).await.1, missing);
+        })
+        .await
+        .unwrap();
+        server.abort();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

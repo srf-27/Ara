@@ -111,7 +111,7 @@ def validate(ara, server, root):
             check(*in_node(i, "ip", "link", "set", "lan", "up"))
 
         check(server, "--state", state, "gen-access", "--server", "198.18.0.1:23947", cwd=root)
-        running_server = service()
+        service()
         eventually(lambda: run(ara, "rooms", "--access", access, cwd=root, env=observer).returncode == 0)
         assert not rooms(), "the service must start with an empty room list"
         foreign = root / "foreign"
@@ -129,17 +129,16 @@ def validate(ara, server, root):
         wrong_access.write_text(json.dumps(dict(file, token="invalid-test-token")))
         denied = run(ara, "rooms", "--access", wrong_access, cwd=root, env=observer)
         assert denied.returncode and "invalid access token" in denied.stderr + denied.stdout, denied
-        grace_creator = launch(1, "--create")
-        original_address = eventually(lambda: vip(1))
-        grace_room = eventually(rooms).split()[0]
-        stop(grace_creator)
-        eventually(lambda: grace_room not in rooms())
-        returning = launch(1, "--room", grace_room)
-        assert eventually(lambda: vip(1)) == original_address
-        eventually(lambda: grace_room in rooms())
-        stop(returning)
-        eventually(lambda: grace_room not in rooms())
-        print("PASS vacant rooms leave the lobby, and the old code and virtual IP still work during grace", flush=True)
+        departing = launch(1, "--create")
+        eventually(lambda: vip(1))
+        closed_room = eventually(rooms).split()[0]
+        stop(departing)
+        eventually(lambda: closed_room not in rooms())
+        denied = run(ara, "up", "--access", access, "--identity", root / "closed-room-key",
+                     "--room", closed_room, "--password", password, "--port", "0", "--tcp-port", "0",
+                     cwd=root, env=observer)
+        assert denied.returncode and "room does not exist" in denied.stderr + denied.stdout, denied
+        print("PASS closing the last connection invalidates the room code", flush=True)
 
         launch(1, "--create")
         addresses = {1: eventually(lambda: vip(1))}
@@ -169,15 +168,6 @@ def validate(ara, server, root):
         stop(receiver)
         print("PASS 1,000,003 bytes preserved by CLI through real TUN devices", flush=True)
 
-        stop(running_server)
-        running_server = service()
-        eventually(lambda: (result := run(ara, "rooms", "--access", access, cwd=root,
-                                           env=observer)).returncode == 0
-                   and "4/8" in result.stdout)
-        assert all(vip(i) == addresses[i] for i in addresses)
-        every_route(range(1, 5))
-        print("PASS WSS service restart, membership restored and VIPs retained", flush=True)
-
         for i in addresses:
             check("bridge", "link", "set", "dev", f"v{i}", "isolated", "on")
         assert not ping(1, "198.18.0.14"), "direct underlay path must be unavailable"
@@ -185,6 +175,8 @@ def validate(ara, server, root):
         eventually(lambda: ping(4, addresses[1]))
         print("PASS bidirectional VPN delivery with all direct underlay paths isolated", flush=True)
 
+        old_snapshot = state.read_text()
+        assert room in old_snapshot
         check(server, "--state", state, "kick", "--room", room, cwd=root)
         eventually(lambda: room not in rooms())
         assert not ping(1, addresses[4]), "kicked peers still exchanged packets"
@@ -192,6 +184,13 @@ def validate(ara, server, root):
 
         for process in reversed(processes):
             stop(process)
+        state.write_text(old_snapshot)
+        service()
+        eventually(lambda: run(ara, "rooms", "--access", access, cwd=root, env=observer).returncode == 0)
+        assert state.read_text() == "[]"
+        assert not rooms()
+        print("PASS service restart clears the old snapshot and accepts the existing access file", flush=True)
+
         for i in addresses:
             check("bridge", "link", "set", "dev", f"v{i}", "isolated", "off")
         keys = [

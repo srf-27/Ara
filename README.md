@@ -13,7 +13,7 @@
   └─ 虚拟 IP 分配 / 在线管理     └─ 打洞：向对方全部候选地址发 WG 握手
 ```
 
-- 虚拟网段 `10.99.0.0/24`，按注册顺序分配，按公钥找回原 IP；单房间硬上限 8。
+- 虚拟网段 `10.99.0.0/24`，按注册顺序分配；房间存续期间可按公钥找回原 IP。单房间硬上限 8。
 - 入网模型（M1/M2）：网络名 + 共享密钥；M3 改为房间短码 + 房间密码 + 服务端验证文件（见 `docs/m3-plan.md`）。
 - 设备本地生成 WireGuard 密钥对；ID 即公钥。
 - 单 UDP socket 共用 STUN 与 WireGuard（默认端口 23947），STUN 反射地址即 WG 真实映射。
@@ -50,7 +50,7 @@ ara up --access access.json.client --room '<房间号>' --password '<房间密�
 
 没有可用的信令服务器时，从 GUI 打开「离线直连」，或用 `ara ip-connect --help` 查看命令。两端手动交换可达的局域网地址、UDP 端口和设备公钥，并分别设置不同的虚拟 IP 地址。用 `--port` 可固定 CLI 的本地 UDP 端口，启动后也会输出实际端口。
 
-最后一位成员离开或被判定离线后，房间立即从大厅隐藏。10 分钟内，仍可凭原房号和密码重新加入，并取回原先分配的虚拟 IP 地址。宽限到期后，服务器清理房间与历史地址分配。服务器重启保留已记录的截止时间。
+最后一位成员离开、被踢出或被判定离线后，服务器立即删除房间号及其虚拟 IP 分配。服务器每次启动时清空旧房间快照，包括升级前留下的房间。重启后需要重新建房。
 
 升级内置文件收发时先升级接收方。新版保留已有同名文件。旧版留下的部分文件仍在原位置，请改名后重发。接收目录所在文件系统须支持硬链接。
 
@@ -58,7 +58,7 @@ ara up --access access.json.client --room '<房间号>' --password '<房间密�
 
 - [客户端命令行](ara/src/cli/mod.rs) 负责参数和命令入口，[信令与离线直连](ara/src/client/mod.rs) 负责会话，[数据面](ara/src/engine/mod.rs) 处理网络包和传输路径，[文件收发](ara/src/transfer/mod.rs) 维护传输协议与落盘。
 - [桌面端](ara-gui/src/app/mod.rs) 管理应用状态和会话，[界面](ara-gui/src/app/ui/mod.rs) 按服务器、房间、直连、传输和日志组织。Windows 提权与托盘位于 [平台模块](ara-gui/src/platform.rs)。
-- [服务端房间状态](ara-server/src/state/mod.rs) 负责成员、权限与空房期限，[运行时](ara-server/src/runtime/mod.rs) 处理信令和中继，[快照](ara-server/src/snapshot.rs) 负责持久化。
+- [服务端房间状态](ara-server/src/state/mod.rs) 负责成员、权限与空房清理，[运行时](ara-server/src/runtime/mod.rs) 处理信令和中继，[快照](ara-server/src/snapshot.rs) 供管理命令查看房间分配。
 
 ## 测试
 

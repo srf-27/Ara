@@ -13,7 +13,10 @@ use tokio::{
     sync::{broadcast, Mutex},
 };
 
-use crate::{snapshot::save_state, Alloc, State};
+use crate::{
+    snapshot::{save_state, write_snapshot},
+    Alloc, State,
+};
 use connection::serve_ws;
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -27,7 +30,7 @@ type KickTx = broadcast::Sender<(String, String)>;
 
 /// Run the control plane on an already-bound TCP listener and optional UDP
 /// socket (None disables local STUN; signaling and relay still use WebSocket).
-/// `state_path` persists virtual-IP allocations; `access.json` and
+/// `state_path` records current room allocations; `access.json` and
 /// `kick.json` live next to it.
 pub async fn serve(
     listener: TcpListener,
@@ -39,10 +42,10 @@ pub async fn serve(
     if let Some(path) = &state_path {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let allocs: Vec<Alloc> = serde_json::from_str(&text)
+                let _: Vec<Alloc> = serde_json::from_str(&text)
                     .with_context(|| format!("read room snapshot {}", path.display()))?;
-                state.lock().await.restore_allocations(allocs);
-                save_state(&state, &state_path).await;
+                write_snapshot(path, &[])
+                    .with_context(|| format!("clear old rooms in {}", path.display()))?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),

@@ -58,11 +58,8 @@ pub(crate) fn dispatch(command: Cmd, state_path: &Path) -> Result<()> {
             let allocs: Vec<ara_server::Alloc> = serde_json::from_str(&text)?;
             let mut rooms: std::collections::BTreeMap<&str, Vec<&ara_server::Alloc>> =
                 std::collections::BTreeMap::new();
-            let now = std::time::SystemTime::now();
             for a in &allocs {
-                if a.expires_at.is_none_or(|deadline| deadline > now) {
-                    rooms.entry(a.network.as_str()).or_default().push(a);
-                }
+                rooms.entry(a.network.as_str()).or_default().push(a);
             }
             for (code, members) in rooms {
                 println!(

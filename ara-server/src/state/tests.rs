@@ -1,6 +1,5 @@
 use super::*;
 
-use super::password::hash_password;
 fn cands() -> Vec<SocketAddr> {
     vec!["1.2.3.4:5".parse().unwrap()]
 }
@@ -79,9 +78,11 @@ fn kick_room_and_peer() {
         .unwrap();
     assert!(s.kick_peer("ka").contains(&code2));
     assert!(s.is_banned("ka"));
+    assert!(!s.rooms.contains_key(&code2));
     assert!(s
-        .join_room(&code2, "pw", "ka", "", cands(), vec![], false)
+        .join_existing_room(&code2, "pw", "kb", "", cands(), vec![], false)
         .is_err());
+    assert!(s.create_room("pw", "ka", "alice").is_err());
 }
 
 #[test]
@@ -98,26 +99,6 @@ fn access_tokens_gate_registration() {
 }
 
 #[test]
-fn merge_from_restore_keeps_password() {
-    let mut s = State::new();
-    s.restore(
-        "AB12CD",
-        "salt",
-        &hash_password("pw", "salt"),
-        "ka",
-        "alice",
-        "ka",
-        Ipv4Addr::new(10, 99, 0, 1),
-    );
-    assert!(s
-        .join_room("AB12CD", "pw", "kb", "", cands(), vec![], false)
-        .is_ok());
-    assert!(s
-        .join_room("AB12CD", "bad", "kc", "", cands(), vec![], false)
-        .is_err());
-}
-
-#[test]
 fn nickname_roundtrips() {
     let mut s = State::new();
     let code = s.create_room("pw", "ka", "alice").unwrap();
@@ -127,38 +108,28 @@ fn nickname_roundtrips() {
 }
 
 #[test]
-fn empty_rooms_hide_rejoin_and_expire() {
+fn last_departure_removes_room_and_allocations() {
     let mut state = State::new();
     let code = state.create_room("", "ka", "alice").unwrap();
-    assert!(state.room_list().is_empty());
-    let addr = state
-        .join_existing_room(&code, "", "ka", "", cands(), vec![], false)
-        .unwrap();
+    for key in ["ka", "kb"] {
+        state
+            .join_existing_room(&code, "", key, "", cands(), vec![], false)
+            .unwrap();
+    }
     state.remove(&code, "ka");
+    assert_eq!(state.room_list()[0].members, 1);
+    assert_eq!(state.allocations().len(), 2);
+    state.remove(&code, "kb");
     assert!(state.room_list().is_empty());
-    let deadline = state.rooms[&code].expires_at.unwrap();
-
-    let mut restarted = State::new();
-    restarted.restore_allocations(state.allocations());
-    assert_eq!(restarted.rooms[&code].expires_at, Some(deadline));
-    assert!(restarted.room_list().is_empty());
-    assert_eq!(
-        restarted
-            .join_existing_room(&code, "", "ka", "", cands(), vec![], false)
-            .unwrap(),
-        addr,
-    );
-
-    assert!(state.sweep_at(deadline - Duration::from_secs(1)).is_empty());
-    assert_eq!(state.sweep_at(deadline), vec![code.clone()]);
     assert!(state.allocations().is_empty());
-    assert!(state
-        .join_existing_room(&code, "", "ka", "", cands(), vec![], false)
-        .is_err());
+    assert_eq!(
+        state.join_existing_room(&code, "", "ka", "", cands(), vec![], false),
+        Err("room does not exist".into()),
+    );
 }
 
 #[test]
-fn heartbeat_sweep_starts_grace_only_after_last_peer() {
+fn heartbeat_sweep_removes_room_only_after_last_peer() {
     let mut state = State::new();
     for key in ["ka", "kb"] {
         state
@@ -174,27 +145,11 @@ fn heartbeat_sweep_starts_grace_only_after_last_peer() {
         .get_mut("ka")
         .unwrap()
         .last_seen = stale;
-    let now = SystemTime::now();
-    assert_eq!(state.sweep_at(now), vec!["room"]);
+    assert_eq!(state.sweep(), vec!["room"]);
     assert_eq!(state.room_list()[0].members, 1);
     let room = state.rooms.get_mut("room").unwrap();
-    assert_eq!(room.expires_at, None);
     room.peers.get_mut("kb").unwrap().last_seen = stale;
-    assert_eq!(state.sweep_at(now), vec!["room"]);
+    assert_eq!(state.sweep(), vec!["room"]);
     assert!(state.room_list().is_empty());
-    assert_eq!(state.rooms["room"].expires_at, Some(now + EMPTY_ROOM_GRACE));
-}
-
-#[test]
-fn old_snapshots_get_one_reconnect_window_and_expired_snapshots_stay_expired() {
-    let legacy = r#"[{"network":"ABC234","public_key":"ka","virtual_ip":"10.99.0.1"}]"#;
-    let mut state = State::new();
-    state.restore_allocations(serde_json::from_str(legacy).unwrap());
-    assert!(state.room_list().is_empty());
-    let mut saved = state.allocations();
-    assert!(saved[0].expires_at.unwrap() > SystemTime::now());
-    saved[0].expires_at = Some(SystemTime::now() - Duration::from_secs(1));
-    let mut restarted = State::new();
-    restarted.restore_allocations(saved);
-    assert!(restarted.allocations().is_empty());
+    assert!(!state.rooms.contains_key("room"));
 }

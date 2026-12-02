@@ -17,7 +17,7 @@ pub(crate) struct Args {
     /// Skip the UDP STUN responder. WebSocket signaling and relay stay available.
     #[arg(long)]
     pub(crate) no_stun: bool,
-    /// File persisting virtual-IP allocations across restarts.
+    /// Snapshot of current room allocations, cleared when the server starts.
     #[arg(long, default_value = "ara-server-state.json")]
     pub(crate) state: PathBuf,
     /// Directory for rotating server logs (default: alongside the state file).

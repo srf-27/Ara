@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr},
     path::Path,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -17,7 +17,6 @@ pub(crate) use password::random_hex;
 use password::Password;
 
 pub const ROOM_LIMIT: u8 = 8;
-const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 pub struct State {
@@ -41,15 +40,6 @@ struct Room {
     peers: HashMap<String, Peer>,
     allocated: HashMap<String, Ipv4Addr>,
     next_host: u16,
-    expires_at: Option<SystemTime>,
-}
-
-impl Room {
-    fn start_empty_grace(&mut self, now: SystemTime) {
-        if self.peers.is_empty() {
-            self.expires_at.get_or_insert(now + EMPTY_ROOM_GRACE);
-        }
-    }
 }
 
 struct Peer {
@@ -120,6 +110,9 @@ impl State {
         creator_id: &str,
         creator_name: &str,
     ) -> Result<String, String> {
+        if self.is_banned(creator_id) {
+            return Err("id banned by server".into());
+        }
         let mut code = random_code();
         while self.rooms.contains_key(&code) {
             code = random_code();
@@ -133,7 +126,6 @@ impl State {
                 peers: HashMap::new(),
                 allocated: HashMap::new(),
                 next_host: 1,
-                expires_at: Some(SystemTime::now() + EMPTY_ROOM_GRACE),
             },
         );
         Ok(code)
@@ -161,14 +153,7 @@ impl State {
             peers: HashMap::new(),
             allocated: HashMap::new(),
             next_host: 1,
-            expires_at: None,
         });
-        if room
-            .expires_at
-            .is_some_and(|deadline| deadline <= SystemTime::now())
-        {
-            return Err("room expired".into());
-        }
         if !room.password.verify(password) {
             return Err("wrong room password".into());
         }
@@ -189,7 +174,6 @@ impl State {
                 vip
             }
         };
-        room.expires_at = None;
         room.peers.insert(
             public_key.to_string(),
             Peer {
@@ -273,11 +257,12 @@ impl State {
     pub fn kick_peer(&mut self, public_key: &str) -> Vec<String> {
         self.banned.insert(public_key.to_string());
         let mut hit = Vec::new();
-        for (code, room) in &mut self.rooms {
+        self.rooms.retain(|code, room| {
             if room.peers.remove(public_key).is_some() {
                 hit.push(code.clone());
             }
-        }
+            !room.peers.is_empty()
+        });
         hit
     }
 
@@ -308,34 +293,26 @@ impl State {
     }
 
     pub fn remove(&mut self, code: &str, public_key: &str) {
-        if let Some(room) = self.rooms.get_mut(code) {
-            if room.peers.remove(public_key).is_some() {
-                room.start_empty_grace(SystemTime::now());
-            }
+        if self.rooms.get_mut(code).is_some_and(|room| {
+            room.peers.remove(public_key);
+            room.peers.is_empty()
+        }) {
+            self.rooms.remove(code);
         }
     }
 
-    /// Remove idle peers and expired rooms. Returns affected room codes.
+    /// Remove idle peers and any rooms left empty. Returns affected room codes.
     pub fn sweep(&mut self) -> Vec<String> {
-        self.sweep_at(SystemTime::now())
-    }
-
-    fn sweep_at(&mut self, now: SystemTime) -> Vec<String> {
         let cutoff = Duration::from_secs(OFFLINE_AFTER_SECS);
         let mut changed = Vec::new();
         self.rooms.retain(|code, room| {
             let before = room.peers.len();
             room.peers
                 .retain(|_, peer| peer.last_seen.elapsed() < cutoff);
-            if room.peers.len() != before {
-                room.start_empty_grace(now);
+            if room.peers.len() != before || room.peers.is_empty() {
                 changed.push(code.clone());
             }
-            if room.expires_at.is_some_and(|deadline| deadline <= now) {
-                changed.push(code.clone());
-                return false;
-            }
-            true
+            !room.peers.is_empty()
         });
         changed
     }
@@ -372,61 +349,6 @@ impl State {
         VIRTUAL_PREFIX
     }
 
-    /// Re-insert a persisted allocation (survives server restarts).
-    #[allow(clippy::too_many_arguments)]
-    pub fn restore(
-        &mut self,
-        code: &str,
-        password_salt: &str,
-        password_hash: &str,
-        creator_id: &str,
-        creator_name: &str,
-        public_key: &str,
-        vip: Ipv4Addr,
-    ) {
-        let room = self.rooms.entry(code.to_string()).or_insert_with(|| Room {
-            password: Password {
-                salt: password_salt.to_string(),
-                hash: password_hash.to_string(),
-            },
-            creator_id: creator_id.to_string(),
-            creator_name: creator_name.to_string(),
-            peers: HashMap::new(),
-            allocated: HashMap::new(),
-            next_host: 1,
-            expires_at: Some(SystemTime::now() + EMPTY_ROOM_GRACE),
-        });
-        let host = vip.octets()[3] as u16;
-        if host >= room.next_host {
-            room.next_host = host + 1;
-        }
-        room.allocated.insert(public_key.to_string(), vip);
-    }
-
-    pub(crate) fn restore_allocations(&mut self, allocations: Vec<Alloc>) {
-        let now = SystemTime::now();
-        for alloc in allocations {
-            if alloc.expires_at.is_some_and(|deadline| deadline <= now) {
-                continue;
-            }
-            self.restore(
-                &alloc.network,
-                &alloc.password_salt,
-                &alloc.password_hash,
-                &alloc.creator_id,
-                &alloc.creator_name,
-                &alloc.public_key,
-                alloc.virtual_ip,
-            );
-            if let Some(deadline) = alloc.expires_at {
-                self.rooms
-                    .get_mut(&alloc.network)
-                    .expect("restored room")
-                    .expires_at = Some(deadline);
-            }
-        }
-    }
-
     pub fn allocations(&self) -> Vec<Alloc> {
         let mut out = Vec::new();
         for (code, room) in &self.rooms {
@@ -439,7 +361,6 @@ impl State {
                     creator_name: room.creator_name.clone(),
                     public_key: key.clone(),
                     virtual_ip: *vip,
-                    expires_at: room.expires_at,
                 });
             }
         }
@@ -460,6 +381,4 @@ pub struct Alloc {
     pub creator_name: String,
     pub public_key: String,
     pub virtual_ip: Ipv4Addr,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<SystemTime>,
 }

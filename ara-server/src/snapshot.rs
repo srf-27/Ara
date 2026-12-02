@@ -26,7 +26,7 @@ pub(crate) async fn save_state(state: &Arc<Mutex<State>>, path: &Option<std::pat
     }
 }
 
-fn write_snapshot(path: &Path, allocations: &[Alloc]) -> Result<()> {
+pub(crate) fn write_snapshot(path: &Path, allocations: &[Alloc]) -> Result<()> {
     use std::io::Write;
     let mut pending = path.as_os_str().to_os_string();
     pending.push(format!(".{}.tmp", random_hex(8)));

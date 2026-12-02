@@ -9,6 +9,8 @@ impl AraApp {
     pub(super) fn ui_connect(&mut self, ui: &mut egui::Ui) {
         section(ui, "连接", |ui| {
             ui.label("连接服务器后，可以查看房间和选择要加入的房间。");
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let mut submit = false;
             ui.add_enabled_ui(self.phase == Phase::Idle, |ui| {
                 if let Some(access) = &self.access {
                     let path = PathBuf::from(&self.access_path);
@@ -24,6 +26,7 @@ impl AraApp {
                         "WSS · 固定证书"
                     });
                 }
+                let mut opened = false;
                 ui.horizontal_wrapped(|ui| {
                     let label = if self.access.is_some() {
                         "更换验证文件…"
@@ -52,6 +55,7 @@ impl AraApp {
                         .clicked()
                     {
                         self.manual_server = !self.manual_server;
+                        opened = self.manual_server;
                     }
                 });
                 if self.access.is_none() && self.manual_server {
@@ -63,6 +67,11 @@ impl AraApp {
                                 .hint_text("服务器名称:端口"),
                         )
                         .labelled_by(label.id);
+                    if opened {
+                        response.request_focus();
+                    } else {
+                        submit = enter && response.lost_focus();
+                    }
                     if response.changed() {
                         self.reset_probe();
                     }
@@ -75,7 +84,9 @@ impl AraApp {
             let enabled =
                 self.phase == Phase::Idle && !self.refreshing && !self.server.trim().is_empty();
             ui.horizontal_wrapped(|ui| {
-                if primary(ui, "连接并查看房间", enabled).clicked() {
+                if primary(ui, "连接并查看房间", enabled).clicked()
+                    || (submit && enabled && ui.is_enabled())
+                {
                     self.refresh_rooms();
                 }
                 if (self.server_online || self.rooms_known) && ui.button("查看房间").clicked() {
@@ -95,5 +106,50 @@ impl AraApp {
                 );
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_opens_address_field_and_submits_once() {
+        let mut app = AraApp::empty();
+        let ctx = egui::Context::default();
+        let frame = |app: &mut AraApp, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.ui_connect(ui));
+            });
+        };
+        let press = |app: &mut AraApp, key| {
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    }],
+                );
+            }
+        };
+        frame(&mut app, vec![]);
+        press(&mut app, egui::Key::Tab);
+        press(&mut app, egui::Key::Tab);
+        press(&mut app, egui::Key::Enter);
+        assert!(app.manual_server && !app.refreshing);
+        frame(&mut app, vec![egui::Event::Text("127.0.0.1:1".into())]);
+        assert_eq!(app.server, "127.0.0.1:1");
+        let probe = app.probe;
+        press(&mut app, egui::Key::Enter);
+        assert!(app.refreshing);
+        assert_eq!(app.probe, probe + 1);
     }
 }

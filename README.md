@@ -21,6 +21,8 @@
 
 ## 构建
 
+Windows x64 用户可以双击 `Ara-Setup-x64.exe` 离线安装。 [安装器构建步骤](docs/packaging.md#windows-x64-安装器)
+
 ```sh
 cargo build --release --locked --workspace  # Windows
 # Linux: cargo build --release --locked -p ara -p ara-server

@@ -1,4 +1,4 @@
-# 发布形态（最小可验证版）
+# 发布和安装
 
 产物在 `target/dist/`（已被 `.gitignore` 忽略，不进仓库）。Windows 客户端内嵌官方 wintun.dll，首启自动释放到 exe 同目录；包里另附一份供离线排错。
 
@@ -10,6 +10,20 @@ bash scripts/build-release.sh --musl          # Linux musl：静态客户端和�
 ```
 
 产物命名：`ara-<target>.tar.gz`，解压后固定为 `ara/` 目录（含二进制、`ara.toml.example`、README）。
+
+### Windows x64 安装器
+
+Windows 发布包构建完毕后，在 PowerShell 里用 Inno Setup 编译安装器。`-dVCRuntime` 指向 Visual Studio C++ Build Tools 下的 `VC\Redist\MSVC\<版本>\x64\Microsoft.VC143.CRT\vcruntime140.dll`。 [Inno Setup 下载](https://jrsoftware.org/inno-setup/downloads)
+
+```powershell
+ISCC.exe '-dVCRuntime=C:\path\to\vcruntime140.dll' scripts\installer.iss
+```
+
+编译器目录的 `Languages` 下有 `ChineseSimplified.isl` 时，安装器也会提供简体中文。 [Inno Setup 翻译文件](https://jrsoftware.org/inno-setup/translations)
+
+把 `target/dist/Ara-Setup-x64.exe` 发给 Windows x64 用户。双击即可选择安装目录，一次装好 GUI、CLI、服务端程序和所需的 Wintun、Visual C++ 运行库。安装过程可以离线完成。Wintun 虚拟网卡在 Ara 首次使用网卡功能时创建，此时 Windows 会提示授予管理员权限。
+
+安装完成后，从开始菜单打开「Ara」，再导入你收到的服务器验证 JSON。安装器保留已有的 `ara.toml`。
 
 ## 安装（离线优先，不依赖装 Rust）
 

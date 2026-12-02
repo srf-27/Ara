@@ -158,6 +158,18 @@ fn visuals(theme: Theme, system: SystemStyle) -> Visuals {
     v
 }
 
+fn input_hint_color(v: &Visuals) -> Color32 {
+    if v.panel_fill == v.window_fill {
+        v.text_color()
+    } else {
+        v.text_color().lerp_to_gamma(v.extreme_bg_color, 0.25)
+    }
+}
+
+pub(crate) fn input_hint(v: &Visuals, text: &str) -> egui::RichText {
+    egui::RichText::new(text).color(input_hint_color(v))
+}
+
 pub(crate) fn setup_visuals(ctx: &egui::Context, system: SystemStyle) {
     let scale = system.text_scale.max(100) as f32 / 100.0;
     for theme in [Theme::Light, Theme::Dark] {
@@ -256,6 +268,7 @@ mod tests {
                 assert!(contrast(fg, v.panel_fill) >= 4.5);
                 assert!(contrast(fg, v.window_fill) >= 4.5);
             }
+            assert!(contrast(input_hint_color(&v), v.extreme_bg_color) >= 4.5);
             assert!(contrast(v.selection.stroke.color, v.selection.bg_fill) >= 4.5);
             assert!(contrast(v.window_stroke.color, v.window_fill) >= 3.0);
         }

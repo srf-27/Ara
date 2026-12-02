@@ -38,13 +38,14 @@ impl AraApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.transfer_target)
                         .desired_width(240.0)
-                        .hint_text("10.99.0.2"),
+                        .hint_text(crate::theme::input_hint(ui.visuals(), "10.99.0.2")),
                 )
                 .labelled_by(label.id);
             });
             if self.members.is_empty() && !self.transfer_target.is_empty() {
                 ui.add(egui::Label::new(current).wrap().selectable(true));
             }
+            ui.add_space(8.0);
             let file = PathBuf::from(&self.transfer_file);
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             if !name.is_empty() {

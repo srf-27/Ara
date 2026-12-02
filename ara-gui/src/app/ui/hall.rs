@@ -130,7 +130,7 @@ impl AraApp {
             });
             self.ui_connection_details(ui);
             ui.separator();
-            ui.strong("在线成员");
+            ui.label(super::subheading(ui, "在线成员"));
             if self.members.is_empty() {
                 ui.label("暂无其他在线成员");
             }

@@ -99,7 +99,7 @@ impl AraApp {
                         )
                         .show(ui, |ui| {
                             ui.add(
-                                egui::Label::new(egui::RichText::new(&req.name).strong())
+                                egui::Label::new(super::subheading(ui, &req.name))
                                     .wrap()
                                     .selectable(true),
                             );

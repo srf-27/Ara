@@ -43,6 +43,17 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
     ui.add_space(8.0);
 }
 
+fn field_label(ui: &mut egui::Ui, title: &str) -> egui::Response {
+    let label = ui.label(title);
+    ui.add_space(4.0 - ui.spacing().item_spacing.y);
+    label
+}
+
+fn subheading(ui: &egui::Ui, text: &str) -> egui::RichText {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size * (16.0 / 14.0);
+    egui::RichText::new(text).size(size).strong()
+}
+
 fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     ui.scope(|ui| {
         let visuals = ui.visuals_mut();
@@ -153,7 +164,7 @@ impl AraApp {
                 }
                 self.tab = Tab::Transfer;
             }
-            if ui.button("诊断").clicked() {
+            if nav_button(ui, "诊断", self.tab == Tab::Log).clicked() {
                 if connected_view {
                     self.connection_tab = self.tab;
                 }

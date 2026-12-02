@@ -4,7 +4,7 @@ use super::{copy_button, section, AraApp};
 
 impl AraApp {
     pub(super) fn ui_log(&mut self, ui: &mut egui::Ui) {
-        section(ui, "连接详情", |ui| {
+        section(ui, "诊断", |ui| {
             self.ui_connection_details(ui);
             if let Some(error) = &self.refresh_error {
                 ui.colored_label(ui.visuals().error_fg_color, error);

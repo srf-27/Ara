@@ -8,6 +8,12 @@ use crate::app::session;
 impl AraApp {
     pub(super) fn ui_transfer(&mut self, ui: &mut egui::Ui) {
         section(ui, "发送文件", |ui| {
+            let target = self.send_target();
+            if let Err(reason) = target {
+                if !self.sending {
+                    ui.label(reason);
+                }
+            }
             ui.label("收件人");
             let current = self
                 .transfer_target
@@ -73,7 +79,6 @@ impl AraApp {
                 });
             }
 
-            let target = self.send_target();
             let send = primary(ui, "发送文件", target.is_ok());
             if send.clicked() {
                 self.send_file();
@@ -81,9 +86,6 @@ impl AraApp {
             if let Err(reason) = target {
                 ui.ctx()
                     .accesskit_node_builder(send.id, |node| node.set_description(reason));
-                if !self.sending {
-                    ui.label(reason);
-                }
             }
             if !self.send_result.is_empty() {
                 ui.separator();

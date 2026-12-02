@@ -116,6 +116,7 @@ pub(crate) struct AraApp {
     refreshing: bool,
     rooms_known: bool,
     refresh_error: Option<String>,
+    focus_retry: bool,
     tun_ready: bool,
     listener: Option<Result<(), String>>,
     direct_port: Option<u16>,
@@ -189,6 +190,7 @@ impl AraApp {
             refreshing: false,
             rooms_known: false,
             refresh_error: None,
+            focus_retry: false,
             tun_ready: false,
             listener: None,
             direct_port: None,
@@ -352,6 +354,7 @@ impl AraApp {
                     Err(e) => {
                         self.server_online = false;
                         self.refresh_error = Some(e);
+                        self.focus_retry = self.tab == Tab::Connect;
                         if self.phase == Phase::Idle {
                             self.status = "信令服务器不可用".into();
                         }

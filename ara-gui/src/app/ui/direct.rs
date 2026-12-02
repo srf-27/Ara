@@ -26,7 +26,11 @@ impl AraApp {
                 }
                 return;
             }
-            ui.label("两端填写对方的信息后即可连接。");
+            ui.label(if self.can_tunnel {
+                "两端填写对方的信息后即可连接。"
+            } else {
+                "离线直连需要管理员权限。你现在可以复制本机公钥。"
+            });
             ui.strong("把这些告诉对方");
             ui.label("本机局域网地址请从 Windows 网络设置查看。");
             copy_button(ui, "复制本机设备公钥", &self.device_id);

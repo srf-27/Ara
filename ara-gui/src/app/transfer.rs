@@ -7,7 +7,10 @@ use super::{session, AraApp, Phase};
 
 impl AraApp {
     pub(super) fn send_target(&self) -> Result<SocketAddr, &'static str> {
-        if !self.can_tunnel || self.phase != Phase::Connected || !self.tun_ready {
+        if !self.can_tunnel {
+            return Err("发送文件需要以管理员身份启动，并加入房间或建立直连");
+        }
+        if self.phase != Phase::Connected || !self.tun_ready {
             return Err("连接并启用虚拟网卡后可以发送");
         }
         if self.sending {

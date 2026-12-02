@@ -366,7 +366,7 @@ impl AraApp {
                     ui.add_enabled_ui(enabled, |ui| {
                         if !self.can_tunnel && self.tab != Tab::Log {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label("仅浏览大厅 · 虚拟网卡需要管理员权限");
+                                ui.label("当前可浏览和刷新房间；创建或加入房间需要管理员权限");
                                 if ui.button("以管理员身份启动").clicked() {
                                     self.restart_with_permission(ctx);
                                 }

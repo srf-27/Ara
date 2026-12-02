@@ -11,7 +11,14 @@ impl AraApp {
         let actions_enabled = self.room_actions_available();
         section(ui, "房间大厅", |ui| {
             ui.horizontal_wrapped(|ui| {
-                let create = primary(ui, "创建房间", actions_enabled);
+                let create = if self.can_tunnel {
+                    primary(ui, "创建房间", actions_enabled)
+                } else {
+                    if primary(ui, "刷新", !self.refreshing).clicked() {
+                        self.refresh_rooms();
+                    }
+                    ui.add_enabled(false, egui::Button::new("创建房间"))
+                };
                 if create.clicked() {
                     self.room_return_focus = Some(create.id);
                     self.select_room(true, None);
@@ -21,9 +28,10 @@ impl AraApp {
                     self.room_return_focus = Some(join.id);
                     self.select_room(false, None);
                 }
-                if ui
-                    .add_enabled(!self.refreshing, egui::Button::new("刷新"))
-                    .clicked()
+                if self.can_tunnel
+                    && ui
+                        .add_enabled(!self.refreshing, egui::Button::new("刷新"))
+                        .clicked()
                 {
                     self.refresh_rooms();
                 }
@@ -43,14 +51,12 @@ impl AraApp {
                 }
             } else if self.rooms.is_empty() {
                 ui.label(if self.rooms_known {
-                    "暂无公开房间"
+                    "暂无公开房间。其他人创建房间后，点『刷新』查看。"
                 } else {
                     "尚未获取房间"
                 });
             }
 
-            let button_width = ui.spacing().interact_size.y * 3.5;
-            let compact = ui.available_width() < button_width * 4.0;
             let rooms = &self.rooms;
             let mut join = None;
             for room in rooms {
@@ -58,8 +64,7 @@ impl AraApp {
                 ui.push_id(&room.code, |ui| {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        ui.add_sized(
-                            [button_width, 0.0],
+                        ui.add(
                             egui::Label::new(egui::RichText::new(&room.code).monospace())
                                 .selectable(true),
                         );
@@ -68,13 +73,7 @@ impl AraApp {
                         } else {
                             format!("{}/{}", room.members, room.limit)
                         };
-                        ui.add_sized([button_width, 0.0], egui::Label::new(count));
-                        if !compact {
-                            ui.add_sized(
-                                [(ui.available_width() - button_width - 12.0).max(40.0), 0.0],
-                                egui::Label::new(room_creator(&room.creator)).truncate(),
-                            );
-                        }
+                        ui.label(count);
                         ui.push_id("join", |ui| {
                             let button = ui.add_enabled(
                                 actions_enabled && !full,
@@ -84,6 +83,19 @@ impl AraApp {
                                 join = Some((room.code.clone(), button.id));
                             }
                         });
+                        let creator = room_creator(&room.creator);
+                        let width = egui::WidgetText::from(creator)
+                            .into_galley(
+                                ui,
+                                Some(egui::TextWrapMode::Extend),
+                                f32::INFINITY,
+                                egui::TextStyle::Body,
+                            )
+                            .size()
+                            .x;
+                        if width <= ui.available_size_before_wrap().x {
+                            ui.label(creator);
+                        }
                     });
                     ui.collapsing(format!("{} 的详情", room.code), |ui| {
                         ui.add(
@@ -186,43 +198,62 @@ mod tests {
 
     #[test]
     fn oversized_creator_leaves_room_capacity_and_action_reachable() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        theme::setup_visuals(&ctx, theme::SystemStyle::for_test(225));
-        theme::setup_fonts(&ctx);
-        let mut app = AraApp::empty();
-        app.server_online = true;
-        app.rooms.push(ara::proto::RoomInfo {
-            code: "ABC234".into(),
-            creator: "上海设备联调与部署交接小组－".repeat(8),
-            creator_id: String::new(),
-            members: 8,
-            limit: 8,
-        });
-        let output = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(640.0, 400.0),
-                )),
-                ..Default::default()
-            },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.ui_hall(ui));
-            },
-        );
-        let tree = output.platform_output.accesskit_update.unwrap();
-        let control = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.name() == Some("加入 ABC234"))
-            .unwrap()
-            .1
-            .clone();
-        assert!(control.is_disabled());
-        assert!(control.bounds().unwrap().x1 <= 640.0);
-        assert!(tree.nodes.iter().any(|(_, node)| {
-            node.value() == Some("已满 8/8") || node.name() == Some("已满 8/8")
-        }));
+        for (width, scale) in [(840.0, 100), (640.0, 225)] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            theme::setup_visuals(&ctx, theme::SystemStyle::for_test(scale));
+            theme::setup_fonts(&ctx);
+            let mut app = AraApp::empty();
+            app.can_tunnel = false;
+            app.server_online = true;
+            app.rooms.push(ara::proto::RoomInfo {
+                code: "ABC234".into(),
+                creator: "上海设备联调与部署交接小组－".repeat(8),
+                creator_id: String::new(),
+                members: 8,
+                limit: 8,
+            });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.ui_hall(ui));
+                },
+            );
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let control = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.name() == Some("加入 ABC234"))
+                .unwrap()
+                .1
+                .clone();
+            assert!(control.is_disabled());
+            assert!(control.bounds().unwrap().x1 <= f64::from(width));
+            let bounds = |label: &str| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, node)| node.value() == Some(label) || node.name() == Some(label))
+                    .unwrap()
+                    .1
+                    .bounds()
+                    .unwrap()
+            };
+            let join = control.bounds().unwrap();
+            for label in ["ABC234", "已满 8/8"] {
+                let rect = bounds(label);
+                assert!(rect.y0 < join.y1 && rect.y1 > join.y0);
+            }
+            assert!(bounds("刷新").x0 < bounds("创建房间").x0);
+            assert!(!tree.nodes.iter().any(|(_, node)| {
+                node.value() == Some(&app.rooms[0].creator)
+                    || node.name() == Some(&app.rooms[0].creator)
+            }));
+        }
     }
 }

@@ -38,7 +38,15 @@ impl AraApp {
                         if browse.clicked() || escape {
                             self.startup_prompt = false;
                         }
-                        if ui.button("以管理员身份启动").clicked() {
+                        let admin = ui.button("以管理员身份启动");
+                        if self.cycle_startup_focus && !fresh {
+                            if browse.has_focus() {
+                                admin.request_focus();
+                            } else {
+                                browse.request_focus();
+                            }
+                        }
+                        if admin.clicked() {
                             self.restart_with_permission(ctx);
                         }
                     });
@@ -158,6 +166,45 @@ mod tests {
     use super::*;
     use crate::theme;
     use std::time::Duration;
+
+    #[test]
+    fn startup_tab_cycles_between_actions() {
+        use eframe::App;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = AraApp::empty();
+        app.startup_prompt = true;
+        let mut frame = |key: Option<(egui::Key, egui::Modifiers)>| {
+            let mut input = egui::RawInput::default();
+            if let Some((key, modifiers)) = key {
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                });
+            }
+            app.raw_input_hook(&ctx, &mut input);
+            let output = ctx.run(input, |ctx| app.draw_frame(ctx));
+            let tree = output.platform_output.accesskit_update.unwrap();
+            tree.nodes
+                .iter()
+                .find(|(id, _)| *id == tree.focus)
+                .and_then(|(_, node)| node.name())
+                .map(str::to_owned)
+        };
+        frame(None);
+        assert_eq!(frame(None).as_deref(), Some("浏览房间"));
+        for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+            for expected in ["以管理员身份启动", "浏览房间"] {
+                frame(Some((egui::Key::Tab, modifiers)));
+                assert_eq!(frame(None).as_deref(), Some(expected));
+            }
+        }
+        frame(Some((egui::Key::Enter, egui::Modifiers::NONE)));
+        assert!(!app.startup_prompt);
+    }
 
     #[test]
     fn long_receive_request_keeps_both_decisions_on_screen() {

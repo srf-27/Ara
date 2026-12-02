@@ -254,6 +254,27 @@ impl AraApp {
 }
 
 impl eframe::App for AraApp {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        self.cycle_startup_focus = false;
+        if self.startup_prompt && !self.close_prompt {
+            input.events.retain(|event| {
+                if let egui::Event::Key {
+                    key: egui::Key::Tab,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if *modifiers == egui::Modifiers::NONE || *modifiers == egui::Modifiers::SHIFT {
+                        self.cycle_startup_focus ^= true;
+                        return false;
+                    }
+                }
+                true
+            });
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.draw_frame(ctx);
     }

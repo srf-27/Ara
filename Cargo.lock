@@ -259,6 +259,7 @@ dependencies = [
  "anyhow",
  "ara",
  "eframe",
+ "find-msvc-tools",
  "rfd",
  "single-instance",
  "time",

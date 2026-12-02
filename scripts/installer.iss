@@ -17,6 +17,8 @@ ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0
 OutputDir=..\target\dist
 OutputBaseFilename=Ara-Setup-x64
+SetupIconFile=..\ara-gui\assets\ara.ico
+UninstallDisplayIcon={app}\ara-gui.exe
 WizardStyle=modern
 
 [Languages]
@@ -36,4 +38,4 @@ Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "Ara.txt"; Flags: ign
 Source: "..\ara\vendor\WINTUN-LICENSE.txt"; DestDir: "{app}\licenses"; DestName: "Wintun.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Ara"; Filename: "{app}\ara-gui.exe"; WorkingDir: "{app}"
+Name: "{autoprograms}\Ara"; Filename: "{app}\ara-gui.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ara-gui.exe"

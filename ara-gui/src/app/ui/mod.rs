@@ -255,6 +255,12 @@ impl AraApp {
 
 impl eframe::App for AraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.draw_frame(ctx);
+    }
+}
+
+impl AraApp {
+    fn draw_frame(&mut self, ctx: &egui::Context) {
         self.poll();
         if self.style_checked.elapsed() >= Duration::from_secs(1) {
             self.style_checked = Instant::now();
@@ -300,18 +306,14 @@ impl eframe::App for AraApp {
 
         ctx.request_repaint_after(Duration::from_secs(1));
         if ctx.input(|i| i.viewport().close_requested()) && !self.exiting {
-            if self.phase == Phase::Idle && self.incoming.is_none() {
-                self.exit(ctx);
-                return;
-            }
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close_prompt = true;
         }
 
-        let kind = if self.startup_prompt {
-            Some(Dialog::Startup)
-        } else if self.close_prompt {
+        let kind = if self.close_prompt {
             Some(Dialog::Close)
+        } else if self.startup_prompt {
+            Some(Dialog::Startup)
         } else if self.incoming.is_some() {
             Some(Dialog::Receive)
         } else {
@@ -380,6 +382,47 @@ impl eframe::App for AraApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_while_idle_can_minimize_without_a_tray() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = AraApp::empty();
+        app.startup_prompt = true;
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = ctx.run(input, |ctx| app.draw_frame(ctx));
+        assert!(output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::CancelClose));
+        let output = ctx.run(egui::RawInput::default(), |ctx| app.draw_frame(ctx));
+        let (button, _) = output
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|(_, node)| node.name() == Some("最小化到任务栏"))
+            .unwrap();
+        let input = egui::RawInput {
+            events: vec![egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Default,
+                target: button,
+                data: None,
+            })],
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| app.draw_frame(ctx));
+        assert!(output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::Minimized(true)));
+        assert!(!app.close_prompt && !app.exiting);
+    }
 
     #[test]
     fn shortened_file_names_keep_both_ends_and_extension() {

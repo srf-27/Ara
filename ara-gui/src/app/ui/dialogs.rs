@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use super::{copy_button, human_size, primary, AraApp, Dialog};
+use super::{copy_button, human_size, primary, AraApp, Dialog, Phase};
 
 impl AraApp {
     pub(super) fn draw_modal(&mut self, ctx: &egui::Context, kind: Dialog, fresh: bool) {
@@ -43,11 +43,12 @@ impl AraApp {
                         }
                     });
                 } else if kind == Dialog::Close {
-                    ui.label(if self.sending {
-                        "退出会中断文件发送。"
-                    } else {
-                        "退出会断开当前连接。"
-                    });
+                    let connected = self.phase != Phase::Idle;
+                    if self.sending {
+                        ui.label("退出会中断文件发送。");
+                    } else if connected {
+                        ui.label("退出会断开当前连接。");
+                    }
                     if let Some((_, _, deadline)) = &self.incoming {
                         ui.label(format!(
                             "有文件待接收 · 剩余 {} 秒",
@@ -62,15 +63,19 @@ impl AraApp {
                         if cancel.clicked() || escape {
                             self.close_prompt = false;
                         }
+                        if ui.button("最小化到任务栏").clicked() {
+                            self.close_prompt = false;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
                         if ui
-                            .add_enabled(self.tray.is_some(), egui::Button::new("后台继续"))
+                            .add_enabled(self.tray.is_some(), egui::Button::new("最小化到托盘"))
                             .clicked()
                         {
                             self.close_prompt = false;
                             self.hidden = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                         }
-                        if ui.button("退出并断开").clicked() {
+                        if ui.button(if connected { "退出并断开" } else { "退出 Ara" }).clicked() {
                             self.exit(ctx);
                         }
                     });

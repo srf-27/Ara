@@ -7,7 +7,7 @@ use super::{copy_button, human_size, primary, AraApp, Dialog, Phase};
 impl AraApp {
     pub(super) fn draw_modal(&mut self, ctx: &egui::Context, kind: Dialog, fresh: bool) {
         let title = match kind {
-            Dialog::Startup => "启用虚拟网卡",
+            Dialog::Startup => "你想如何使用 Ara？",
             Dialog::Close => "关闭 Ara",
             Dialog::Receive => "接收这个文件？",
         };
@@ -29,16 +29,16 @@ impl AraApp {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 if kind == Dialog::Startup {
-                    ui.label("加入房间、离线直连和通过虚拟网络传文件需要管理员权限。");
+                    ui.label("浏览房间无需管理员权限；加入房间、离线直连和文件传输需要管理员权限。");
                     ui.horizontal_wrapped(|ui| {
-                        let browse = ui.button("仅浏览大厅");
+                        let browse = primary(ui, "浏览房间", true);
                         if fresh {
                             browse.request_focus();
                         }
                         if browse.clicked() || escape {
                             self.startup_prompt = false;
                         }
-                        if primary(ui, "以管理员身份启动", true).clicked() {
+                        if ui.button("以管理员身份启动").clicked() {
                             self.restart_with_permission(ctx);
                         }
                     });

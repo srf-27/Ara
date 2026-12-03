@@ -505,7 +505,9 @@ impl Engine {
                     .time_since_last_handshake()
                     .is_none_or(|d| d > Duration::from_secs(30));
                 if let Some(status) = &self.direct_peer {
-                    status.send_if_modified(|ready| std::mem::replace(ready, !stale) != !stale);
+                    let connected = !stale;
+                    status
+                        .send_if_modified(|ready| std::mem::replace(ready, connected) != connected);
                 }
                 (
                     action(res),

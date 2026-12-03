@@ -16,7 +16,7 @@ fn main() -> eframe::Result<()> {
     let mut instance = single_instance::SingleInstance::new("ara-gui").ok();
     if platform::is_admin() && std::env::args_os().any(|arg| arg == "--elevated-restart") {
         for _ in 0..40 {
-            if !instance.as_ref().is_some_and(|lock| !lock.is_single()) {
+            if instance.as_ref().is_none_or(|lock| lock.is_single()) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));

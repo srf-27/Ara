@@ -135,7 +135,11 @@ mod tests {
                 room_code: "ABC123".into(),
             },
             Message::Peers { peers: vec![] },
-            Message::Candidates { candidates: vec![], tcp: vec![], symmetric: true },
+            Message::Candidates {
+                candidates: vec![],
+                tcp: vec![],
+                symmetric: true,
+            },
             Message::RoomList {
                 rooms: vec![RoomInfo {
                     code: "ABC123".into(),
@@ -145,10 +149,14 @@ mod tests {
                     limit: 8,
                 }],
             },
-            Message::Kicked { reason: "room closed".into() },
+            Message::Kicked {
+                reason: "room closed".into(),
+            },
             Message::Challenge { nonce: "n".into() },
             Message::ChallengeReply { proof: "p".into() },
-            Message::Error { reason: "bad secret".into() },
+            Message::Error {
+                reason: "bad secret".into(),
+            },
             Message::Heartbeat,
         ];
         for m in msgs {
@@ -161,10 +169,16 @@ mod tests {
         let old = r#"{"type":"candidates","candidates":[],"tcp":[]}"#;
         assert_eq!(
             decode(old).unwrap(),
-            Message::Candidates { candidates: vec![], tcp: vec![], symmetric: false }
+            Message::Candidates {
+                candidates: vec![],
+                tcp: vec![],
+                symmetric: false
+            }
         );
         let old_peers = r#"{"type":"peers","peers":[{"public_key":"k","virtual_ip":"10.99.0.2","candidates":[],"tcp":[]}]}"#;
-        let Message::Peers { peers } = decode(old_peers).unwrap() else { panic!("expected peers") };
+        let Message::Peers { peers } = decode(old_peers).unwrap() else {
+            panic!("expected peers")
+        };
         assert!(!peers[0].symmetric);
         assert!(peers[0].nickname.is_empty());
         let old_welcome = r#"{"type":"welcome","virtual_ip":"10.99.0.2","prefix":24}"#;

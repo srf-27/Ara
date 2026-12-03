@@ -121,13 +121,21 @@ impl ClientConfig {
             server_host,
             server_port,
             local_port: self.port.unwrap_or(DEFAULT_PORT),
-            tcp_port: self.tcp_port.unwrap_or_else(|| self.port.unwrap_or(DEFAULT_PORT)),
+            tcp_port: self
+                .tcp_port
+                .unwrap_or_else(|| self.port.unwrap_or(DEFAULT_PORT)),
             identity_path: self.identity,
             room_code,
             room_password,
             access_token: access.as_ref().map(|a| a.token.clone()).unwrap_or_default(),
-            server_pub: access.as_ref().map(|a| a.server_pub.clone()).unwrap_or_default(),
-            server_cert_pem: access.as_ref().map(|a| a.cert_pem.clone()).unwrap_or_default(),
+            server_pub: access
+                .as_ref()
+                .map(|a| a.server_pub.clone())
+                .unwrap_or_default(),
+            server_cert_pem: access
+                .as_ref()
+                .map(|a| a.cert_pem.clone())
+                .unwrap_or_default(),
             nickname: self.nickname.unwrap_or_default(),
             create_room,
             direct_peer_addr: None,
@@ -228,7 +236,10 @@ mod tests {
 
     #[test]
     fn default_port() {
-        let c = ClientConfig { port: None, ..base() };
+        let c = ClientConfig {
+            port: None,
+            ..base()
+        };
         assert_eq!(c.validate().unwrap().local_port, DEFAULT_PORT);
     }
 

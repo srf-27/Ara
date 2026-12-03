@@ -38,9 +38,7 @@ pub(crate) async fn run() -> Result<()> {
             dir,
             port,
             auto_accept,
-        } => {
-            ara::transfer::serve(dir, port, auto_accept).await
-        }
+        } => ara::transfer::serve(dir, port, auto_accept).await,
         Command::IpConnect {
             peer,
             peer_key,

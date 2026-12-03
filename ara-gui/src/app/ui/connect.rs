@@ -85,7 +85,10 @@ impl AraApp {
                         .add(
                             egui::TextEdit::singleline(&mut self.server)
                                 .desired_width(320.0)
-                                .hint_text(crate::theme::input_hint(ui.visuals(), "服务器名称:端口")),
+                                .hint_text(crate::theme::input_hint(
+                                    ui.visuals(),
+                                    "服务器名称:端口",
+                                )),
                         )
                         .labelled_by(label.id);
                     if opened {

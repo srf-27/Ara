@@ -442,11 +442,13 @@ mod tests {
             .find(|(_, node)| node.name() == Some("最小化到任务栏"))
             .unwrap();
         let input = egui::RawInput {
-            events: vec![egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
-                action: egui::accesskit::Action::Default,
-                target: button,
-                data: None,
-            })],
+            events: vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Default,
+                    target: button,
+                    data: None,
+                },
+            )],
             ..Default::default()
         };
         let output = ctx.run(input, |ctx| app.draw_frame(ctx));

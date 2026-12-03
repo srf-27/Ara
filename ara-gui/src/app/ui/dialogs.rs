@@ -29,7 +29,9 @@ impl AraApp {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 if kind == Dialog::Startup {
-                    ui.label("浏览房间无需管理员权限；加入房间、离线直连和文件传输需要管理员权限。");
+                    ui.label(
+                        "浏览房间无需管理员权限；加入房间、离线直连和文件传输需要管理员权限。",
+                    );
                     ui.horizontal_wrapped(|ui| {
                         let browse = primary(ui, "浏览房间", true);
                         if fresh {
@@ -83,7 +85,14 @@ impl AraApp {
                             self.hidden = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                         }
-                        if ui.button(if connected { "退出并断开" } else { "退出 Ara" }).clicked() {
+                        if ui
+                            .button(if connected {
+                                "退出并断开"
+                            } else {
+                                "退出 Ara"
+                            })
+                            .clicked()
+                        {
                             self.exit(ctx);
                         }
                     });

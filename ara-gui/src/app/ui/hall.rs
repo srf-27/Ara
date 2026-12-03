@@ -9,107 +9,150 @@ impl AraApp {
             return;
         }
         let actions_enabled = self.room_actions_available();
-        section(ui, "房间大厅", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let create = if self.can_tunnel {
-                    primary(ui, "创建房间", actions_enabled)
-                } else {
-                    if primary(ui, "刷新", !self.refreshing).clicked() {
-                        self.refresh_rooms();
-                    }
-                    ui.add_enabled(false, egui::Button::new("创建房间"))
-                };
-                if create.clicked() {
-                    self.room_return_focus = Some(create.id);
-                    self.select_room(true, None);
-                }
-                let join = ui.add_enabled(actions_enabled, egui::Button::new("输入房间号加入"));
-                if join.clicked() {
-                    self.room_return_focus = Some(join.id);
-                    self.select_room(false, None);
-                }
-                if self.can_tunnel
-                    && ui
-                        .add_enabled(!self.refreshing, egui::Button::new("刷新"))
-                        .clicked()
-                {
-                    self.refresh_rooms();
-                }
-                if ui.button("服务器设置").clicked() {
-                    self.tab = Tab::Connect;
-                }
-                if ui.button("离线直连").clicked() {
-                    self.tab = Tab::Direct;
-                }
-            });
-            if self.refreshing {
-                status_label(ui, "正在获取房间…");
-            } else if let Some(error) = &self.refresh_error {
-                ui.colored_label(ui.visuals().error_fg_color, format!("刷新失败：{error}"));
-                if self.rooms_known {
-                    ui.label("下方为上次查询结果");
-                }
-            } else if self.rooms.is_empty() {
-                ui.label(if self.rooms_known {
-                    "暂无公开房间。其他人创建房间后，点『刷新』查看。"
-                } else {
-                    "尚未获取房间"
-                });
-            }
-
-            let rooms = &self.rooms;
-            let mut join = None;
-            for room in rooms {
-                let full = room.members >= room.limit;
-                ui.push_id(&room.code, |ui| {
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&room.code).monospace())
-                                .selectable(true),
-                        );
-                        let count = if full {
-                            format!("已满 {}/{}", room.members, room.limit)
-                        } else {
-                            format!("{}/{}", room.members, room.limit)
-                        };
-                        ui.label(count);
-                        ui.push_id("join", |ui| {
-                            let button = ui.add_enabled(
-                                actions_enabled && !full,
-                                egui::Button::new(format!("加入 {}", room.code)),
-                            );
+        egui::Frame::group(ui.style())
+            .fill(ui.visuals().window_fill)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading("房间大厅");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        for (label, create) in [("创建房间", true), ("输入房号加入", false)]
+                        {
+                            let button = ui.add_enabled(actions_enabled, egui::Button::new(label));
                             if button.clicked() {
-                                join = Some((room.code.clone(), button.id));
+                                self.room_return_focus = Some(button.id);
+                                self.select_room(create, None);
                             }
-                        });
-                        let creator = room_creator(&room.creator);
-                        let width = egui::WidgetText::from(creator)
-                            .into_galley(
-                                ui,
-                                Some(egui::TextWrapMode::Extend),
-                                f32::INFINITY,
-                                egui::TextStyle::Body,
-                            )
-                            .size()
-                            .x;
-                        if width <= ui.available_size_before_wrap().x {
-                            ui.label(creator);
                         }
                     });
-                    ui.collapsing(format!("{} 的详情", room.code), |ui| {
-                        ui.add(
-                            egui::Label::new(format!("创建者 · {}", room_creator(&room.creator)))
-                                .wrap()
-                                .selectable(true),
-                        );
+                });
+                ui.horizontal(|ui| {
+                    ui.label(super::subheading(
+                        ui,
+                        &format!("公开房间 · {}", self.rooms.len()),
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(!self.refreshing, egui::Button::new("刷新"))
+                            .clicked()
+                        {
+                            self.refresh_rooms();
+                        }
                     });
                 });
-            }
-            if let Some((code, id)) = join {
-                self.room_return_focus = Some(id);
-                self.select_room(false, Some(code));
-            }
+                if self.refreshing {
+                    status_label(ui, "正在获取房间…");
+                } else if let Some(error) = &self.refresh_error {
+                    ui.colored_label(ui.visuals().error_fg_color, format!("刷新失败：{error}"));
+                    if self.rooms_known {
+                        ui.label("下方为上次查询结果");
+                    }
+                } else if self.rooms.is_empty() {
+                    ui.label(if self.rooms_known {
+                        "暂无公开房间。其他人创建房间后，点『刷新』查看。"
+                    } else {
+                        "尚未获取房间"
+                    });
+                }
+
+                let em = egui::TextStyle::Body.resolve(ui.style()).size;
+                let gap = ui.spacing().item_spacing.x;
+                let action_width = 2.0 * (2.0 * em + 2.0 * ui.spacing().button_padding.x) + gap;
+                let available = ui.available_width() - action_width - 3.0 * gap;
+                let code_width = (available * 0.28).max(4.5 * em);
+                let count_width = (available * 0.24).max(3.4 * em);
+                let creator_width = (available - code_width - count_width).max(em);
+                let cell = |ui: &mut egui::Ui, width, text: egui::RichText| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 0.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(width);
+                            ui.add(egui::Label::new(text).truncate().selectable(true))
+                        },
+                    )
+                    .inner
+                };
+                ui.horizontal(|ui| {
+                    for (width, label) in [
+                        (code_width, "房号"),
+                        (creator_width, "创建者"),
+                        (count_width, "人数"),
+                    ] {
+                        cell(ui, width, egui::RichText::new(label).strong());
+                    }
+                    ui.strong("操作");
+                });
+                let mut join = None;
+                for room in &self.rooms {
+                    let full = room.members >= room.limit;
+                    ui.push_id(&room.code, |ui| {
+                        let details = ui.make_persistent_id("details");
+                        ui.painter().hline(
+                            ui.max_rect().x_range(),
+                            ui.cursor().top() - ui.spacing().item_spacing.y / 2.0,
+                            ui.visuals().window_stroke,
+                        );
+                        let open = ui
+                            .horizontal(|ui| {
+                                cell(ui, code_width, egui::RichText::new(&room.code).monospace());
+                                let creator = room_creator(&room.creator);
+                                cell(ui, creator_width, egui::RichText::new(creator))
+                                    .on_hover_text(creator);
+                                cell(
+                                    ui,
+                                    count_width,
+                                    egui::RichText::new(format!("{}/{}", room.members, room.limit)),
+                                );
+                                let label = if full { "已满" } else { "加入" };
+                                let button = primary(ui, label, actions_enabled && !full);
+                                ui.ctx().accesskit_node_builder(button.id, |node| {
+                                    node.set_name(format!("{label} {}", room.code))
+                                });
+                                if button.clicked() {
+                                    join = Some((room.code.clone(), button.id));
+                                }
+                                let toggle = ui.button("详情");
+                                let open = ui.data_mut(|data| {
+                                    let open = data.get_temp_mut_or_default::<bool>(details);
+                                    if toggle.clicked() {
+                                        *open = !*open;
+                                    }
+                                    *open
+                                });
+                                ui.ctx().accesskit_node_builder(toggle.id, |node| {
+                                    node.set_name(format!("{} 的详情", room.code));
+                                    node.set_expanded(open);
+                                });
+                                open
+                            })
+                            .inner;
+                        if open {
+                            ui.add(
+                                egui::Label::new(format!(
+                                    "创建者 · {}",
+                                    room_creator(&room.creator)
+                                ))
+                                .wrap()
+                                .selectable(true),
+                            );
+                        }
+                    });
+                }
+                if let Some((code, id)) = join {
+                    self.room_return_focus = Some(id);
+                    self.select_room(false, Some(code));
+                }
+            });
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.link("离线直连").clicked() {
+                    self.tab = Tab::Direct;
+                }
+                if ui.link("服务器设置").clicked() {
+                    self.tab = Tab::Connect;
+                }
+            })
         });
     }
 
@@ -229,7 +272,7 @@ mod tests {
             let control = tree
                 .nodes
                 .iter()
-                .find(|(_, node)| node.name() == Some("加入 ABC234"))
+                .find(|(_, node)| node.name() == Some("已满 ABC234"))
                 .unwrap()
                 .1
                 .clone();
@@ -245,15 +288,58 @@ mod tests {
                     .unwrap()
             };
             let join = control.bounds().unwrap();
-            for label in ["ABC234", "已满 8/8"] {
+            for label in ["ABC234", "8/8", &app.rooms[0].creator] {
                 let rect = bounds(label);
                 assert!(rect.y0 < join.y1 && rect.y1 > join.y0);
             }
-            assert!(bounds("刷新").x0 < bounds("创建房间").x0);
-            assert!(!tree.nodes.iter().any(|(_, node)| {
-                node.value() == Some(&app.rooms[0].creator)
-                    || node.name() == Some(&app.rooms[0].creator)
-            }));
+            assert!((bounds("创建者").x0 - bounds(&app.rooms[0].creator).x0).abs() < 0.5);
+            assert!(bounds("刷新").y1 <= join.y0);
+            assert!(bounds("ABC234 的详情").x1 <= f64::from(width));
+            assert!(bounds("服务器设置").y0 >= join.y1);
         }
+    }
+    #[test]
+    fn joining_a_row_opens_the_form_for_that_room() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = AraApp::empty();
+        app.can_tunnel = true;
+        app.server_online = true;
+        for code in ["ABC234", "BX9T63"] {
+            app.rooms.push(ara::proto::RoomInfo {
+                code: code.into(),
+                creator: "林晓".into(),
+                creator_id: String::new(),
+                members: 3,
+                limit: 6,
+            });
+        }
+        let mut frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.ui_hall(ui));
+                },
+            )
+        };
+        let tree = frame(vec![]).platform_output.accesskit_update.unwrap();
+        let target = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.name() == Some("加入 BX9T63"))
+            .unwrap()
+            .0;
+        frame(vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Default,
+                target,
+                data: None,
+            },
+        )]);
+        assert!(app.tab == Tab::Room && !app.create && app.room_return_focus.is_some());
+        assert_eq!(app.room, "BX9T63");
     }
 }

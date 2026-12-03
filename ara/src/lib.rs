@@ -1,6 +1,7 @@
 pub mod candidates;
 pub mod client;
 pub mod config;
+pub mod device;
 pub mod engine;
 pub mod proto;
 pub mod room_state;

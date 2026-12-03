@@ -4,6 +4,11 @@ set -euo pipefail
 prefix="${ARA_PREFIX:-/usr/local/bin}"
 mirror="${ARA_MIRROR:-https://ghfast.top/https://github.com/srf-27/Ara/releases/latest/download}"
 asset="${ARA_ASSET:-ara-x86_64-unknown-linux-musl.tar.gz}"
+role=ara
+if [ "${1:-}" = "--server" ]; then
+  role=ara-server
+  shift
+fi
 src="${1:-}"
 
 if [ -d "$src" ]; then
@@ -21,12 +26,8 @@ else
   dir="$tmp/ara"
 fi
 
-[ -f "$dir/ara" ] || { echo "ara binary missing in $dir" >&2; exit 1; }
+[ -f "$dir/$role" ] || { echo "$role binary missing in $dir" >&2; exit 1; }
 mkdir -p "$prefix"
-install -m 755 "$dir/ara" "$prefix/ara"
-if [ -f "$dir/ara-server" ]; then install -m 755 "$dir/ara-server" "$prefix/ara-server"; fi
-if [ ! -e /dev/net/tun ]; then
-  echo "warning: /dev/net/tun missing; TUN needs root and a kernel tun device" >&2
-fi
-"$prefix/ara" --help >/dev/null
-echo "installed $prefix/ara; edit ara.toml.example then run: sudo $prefix/ara up --config ara.toml"
+install -m 755 "$dir/$role" "$prefix/$role"
+"$prefix/$role" --help >/dev/null
+echo "installed $prefix/$role"

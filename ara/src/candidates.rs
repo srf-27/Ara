@@ -17,16 +17,8 @@ pub fn local_candidates(port: u16) -> Vec<SocketAddr> {
         }
         let ip = iface.ip();
         let keep = match ip {
-            IpAddr::V4(v4) => {
-                !v4.is_link_local() && !v4.is_unspecified() && !in_virtual_subnet(v4)
-            }
-            IpAddr::V6(v6) => {
-                let o = v6.octets();
-                !v6.is_loopback()
-                    && !v6.is_unspecified()
-                    && (o[0] & 0xe0) == 0x20 // 2000::/3 global unicast
-                    && !(o[0] == 0xfe && (o[1] & 0xc0) == 0x80) // fe80::/10
-            }
+            IpAddr::V4(v4) => !v4.is_link_local() && !v4.is_unspecified() && !in_virtual_subnet(v4),
+            IpAddr::V6(v6) => (v6.octets()[0] & 0xe0) == 0x20, // 2000::/3 global unicast
         };
         if keep {
             out.push(SocketAddr::new(ip, port));

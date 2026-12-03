@@ -13,7 +13,7 @@
   └─ 虚拟 IP 分配 / 在线管理     └─ 打洞：向对方全部候选地址发 WG 握手
 ```
 
-- 虚拟网段 `10.99.0.0/24`，按注册顺序分配，按公钥找回原 IP；单房间硬上限 8。
+- 虚拟网段 `10.99.0.0/24`，按注册顺序分配；房间存续期间可按公钥找回原 IP。单房间硬上限 8。
 - 入网模型（M1/M2）：网络名 + 共享密钥；M3 改为房间短码 + 房间密码 + 服务端验证文件（见 `docs/m3-plan.md`）。
 - 设备本地生成 WireGuard 密钥对；ID 即公钥。
 - 单 UDP socket 共用 STUN 与 WireGuard（默认端口 23947），STUN 反射地址即 WG 真实映射。
@@ -21,49 +21,57 @@
 
 ## 构建
 
-```sh
-cargo build --release --workspace
-```
-
-产物：`target/release/ara`（客户端）、`target/release/ara-server`（服务器）。Windows 客户端运行时需管理员权限（wintun），Linux 需 root。
-
-## 使用
-
-服务器（公网机器，放行 TCP+UDP 23947）：
+Windows x64 用户可以双击 `Ara-Setup-x64.exe` 离线安装。 [安装器构建步骤](docs/packaging.md#windows-x64-安装器)
 
 ```sh
-./ara-server --port 23947
+cargo build --release --locked --workspace  # Windows
+# Linux: cargo build --release --locked -p ara -p ara-server
 ```
 
-客户端（每台设备，network/secret 一致）：
+产物包含客户端 `ara`、服务端 `ara-server` 和 Windows 桌面端 `ara-gui.exe`。创建虚拟网卡需要 Windows 管理员权限或 Linux root。安装步骤见 [打包说明](docs/packaging.md)。
+
+## 快速开始
+
+在信令服务器的同一工作目录生成验证文件并启动 WSS。将 `vpn.example.com` 换成客户端实际访问的域名或 IP，放行 TCP 和 UDP 23947。
 
 ```sh
-./ara up --network demo --secret <密钥> --server <服务器IP>:23947
+./ara-server gen-access --server vpn.example.com:23947 > access.json.client
+./ara-server --port 23947 --tls --tls-host vpn.example.com
 ```
 
-或用配置文件 `ara.toml`（默认读当前目录，`--config` 可指定，命令行参数覆盖文件）：
+通过可信渠道把 `access.json.client` 交给成员。它包含访问令牌和固定证书。Windows GUI 启动时保留管理员权限提示。取消后仍可打开服务器页。导入验证文件并点击「连接服务器」，验证成功后进入房间大厅。退出当前房间后才能创建或加入另一间。CLI 以管理员或 root 启动，创建者公布生成的房号并单独分享房间密码。
 
-```toml
-network = "demo"
-secret = "your-secret"
-server = "1.2.3.4:23947"
-# port = 23947   # 本地 UDP 端口，0 = 随机
+```sh
+ara up --access access.json.client --create --password '<房间密码>'
+ara up --access access.json.client --room '<房间号>' --password '<房间密码>'
 ```
 
-启动后各设备获得 `10.99.0.x` 虚拟 IP，直接互 ping / 访问任意服务。Ctrl+C 退出并清理网卡。
+### 局域网与离线直连
 
-> 安全提示：M1/M2 的 `secret` 以明文存于配置文件，信令为明文 ws；M3 将改为 wss + 验证文件 + DH 挑战（见 `docs/m3-plan.md` §11）。当前版本请勿在不可信网络公开分享配置。
+房间列表只由信令服务器提供，同一局域网的客户端也通过信令服务器建房和入房。局域网内可运行一份 `ara-server`，两台客户端通过它发现房间，并在可达时直接传输。现有 `--no-stun` 只关闭服务端的 STUN 地址探测。
+
+没有可用的信令服务器时，从 GUI 打开「离线直连」，或用 `ara ip-connect --help` 查看命令。两端手动交换可达的局域网地址、UDP 端口和设备公钥，并分别设置不同的虚拟 IP 地址。用 `--port` 可固定 CLI 的本地 UDP 端口，启动后也会输出实际端口。
+
+最后一位成员离开、被踢出或被判定离线后，服务器立即删除房间号及其虚拟 IP 分配。服务器每次启动时清空旧房间快照，包括升级前留下的房间。重启后需要重新建房。
+
+升级内置文件收发时先升级接收方。新版保留已有同名文件。旧版留下的部分文件仍在原位置，请改名后重发。接收目录所在文件系统须支持硬链接。
+
+## 源码导航
+
+- [客户端命令行](ara/src/cli/mod.rs) 负责参数和命令入口，[信令与离线直连](ara/src/client/mod.rs) 负责会话，[数据面](ara/src/engine/mod.rs) 处理网络包和传输路径，[文件收发](ara/src/transfer/mod.rs) 维护传输协议与落盘。
+- [桌面端](ara-gui/src/app/mod.rs) 管理应用状态和会话，[界面](ara-gui/src/app/ui/mod.rs) 按服务器、房间、直连、传输和日志组织。Windows 提权与托盘位于 [平台模块](ara-gui/src/platform.rs)。
+- [服务端房间状态](ara-server/src/state/mod.rs) 负责成员、权限与空房清理，[运行时](ara-server/src/runtime/mod.rs) 处理信令和中继，[快照](ara-server/src/snapshot.rs) 供管理命令查看房间分配。
 
 ## 测试
 
 ```sh
-cargo test --workspace
+cargo test --workspace --locked --no-fail-fast
 ```
 
-含 server + 2 逻辑客户端的 loopback 集成测试（注册→打洞→加密互通，不建 TUN）与 `#[ignore]` 吞吐诊断。M3 方案见 [`docs/m3-plan.md`](docs/m3-plan.md)，GUI 规范见 [`docs/ui-guidelines.md`](docs/ui-guidelines.md)。
+集成测试验证网络路径和 CLI 文件传输。真实 TUN 验收命令与当前失败用例见 [全量验收报告](docs/validation-2026-11-21.md)。M3 方案见 [`docs/m3-plan.md`](docs/m3-plan.md)，GUI 规范见 [`docs/ui-guidelines.md`](docs/ui-guidelines.md)。
 
 ## 范围与限制
 
 - 已实现（M1/M2）：注册 / 稳定虚拟 IP / STUN / IPv6 与 LAN 直连 / 锥型 NAT 打洞 / 对称 NAT 端口预测 / TCP 直连 / peer 一跳中继 / 服务器中继兜底 / 背压不死锁 / 发布安装脚本。
-- M3 规划：房间短码 + 密码 + 验证文件、Windows GUI、内置文件传输（含断点续传）、wss 与身份挑战。
+- M3：房间短码与验证文件、Windows GUI、内置文件传输、WSS 与身份挑战。
 - 限制：仅 L3，无二层广播发现；双对称 NAT 且无 IPv6 时可能退中继；macOS 暂不支持。

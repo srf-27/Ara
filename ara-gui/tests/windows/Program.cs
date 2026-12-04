@@ -60,6 +60,7 @@ try {
     }
     await LogExport.Save(path, "replacement", true);
     Check(File.ReadAllText(path) == "replacement", "Explicitly approved replacement commits");
+    await UpdateChecks.Run(Check);
 } finally {
     temp.Delete(true);
 }

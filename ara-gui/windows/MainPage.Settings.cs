@@ -16,6 +16,7 @@ public sealed partial class MainPage
     private bool updatingSettings;
     private (string Key, object[] Args)? languageMessage;
 
+    private string CurrentVersionLabel => T("settings.version", ReleaseUpdates.CurrentVersion);
     private bool HasServerDraft => accessDraft != null || ServerAddress.Text.Trim() != Text("server").Trim();
     private Button ServerSubmitButton => ServerActions.Visibility == Visibility.Visible ? ApplyServerButton : ConnectButton;
 
@@ -128,6 +129,7 @@ public sealed partial class MainPage
     {
         language.Select(pack);
         rooms = members = "";
+        RefreshUpdateNotice();
         RefreshInboxLanguage();
     }
 

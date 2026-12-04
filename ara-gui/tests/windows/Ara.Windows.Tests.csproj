@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../windows/Languages.cs;../../windows/LogExport.cs" />
+    <Compile Include="../../windows/Languages.cs;../../windows/LogExport.cs;../../windows/ReleaseUpdates.cs" />
     <None Include="../../windows/Languages/*.json" Link="Languages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

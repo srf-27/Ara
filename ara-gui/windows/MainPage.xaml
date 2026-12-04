@@ -82,6 +82,12 @@
                         <TextBlock x:Name="HeaderTextBlock" Text="{x:Bind T('nav.connect'), Mode=OneWay}" TextWrapping="Wrap" FontSize="24"/>
                         <Frame Grid.Row="1" x:Name="ContentFrame" Padding="0,12,0,24">
                             <StackPanel Spacing="12">
+                                <InfoBar x:Name="UpdateNotice" IsOpen="False" Visibility="Collapsed" Closed="UpdateNoticeClosed">
+                                    <InfoBar.ActionButton>
+                                        <Button x:Name="UpdateDetails" ContentTemplate="{StaticResource WrappingLabel}"
+                                            Content="{x:Bind T('update.details'), Mode=OneWay}" Click="OpenUpdate"/>
+                                    </InfoBar.ActionButton>
+                                </InfoBar>
                                 <InfoBar x:Name="Feedback" IsOpen="False" IsClosable="False"/>
                                 <StackPanel x:Name="ConnectPanel" Spacing="12">
                                     <TextBlock x:Name="ConnectionSetupLabel" Text="{x:Bind T('connection.setup'), Mode=OneWay}" TextWrapping="Wrap"/>
@@ -219,6 +225,7 @@
                                     <TextBox x:Name="LogText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="240" FontFamily="Cascadia Mono,Consolas" AutomationProperties.Name="{x:Bind T('log.title'), Mode=OneWay}"/>
                                 </StackPanel>
                                 <StackPanel x:Name="SettingsPanel" Spacing="12" Visibility="Collapsed">
+                                    <TextBlock Text="{x:Bind CurrentVersionLabel, Mode=OneWay}" TextWrapping="Wrap"/>
                                     <controls:ExpandableSettingControl Title="{x:Bind T('settings.sound'), Mode=OneWay}" Description="{x:Bind T('settings.sound_description'), Mode=OneWay}">
                                         <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE767;"/></controls:ExpandableSettingControl.Icon>
                                         <Slider x:Name="SoundVolume" Width="180" Minimum="0" Maximum="100" StepFrequency="1" Value="50" AutomationProperties.Name="{x:Bind T('settings.volume'), Mode=OneWay}" ValueChanged="VolumeChanged"/>

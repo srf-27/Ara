@@ -31,11 +31,26 @@ pwsh -File scripts/build-windows.ps1 -InnoCompiler ISCC.exe -VCRuntime 'C:\path\
 
 把 `target/dist/Ara-Setup-x64.exe` 发给 Windows x64 用户。双击即可选择安装目录，一次装好 GUI、CLI、服务端程序和所需的 Wintun、Visual C++ 运行库。安装过程可以离线完成。Wintun 虚拟网卡在 Ara 首次使用网卡功能时创建，此时 Windows 会提示授予管理员权限。
 
-安装完成后，从开始菜单打开「Ara」，再导入服务器验证 JSON。运行同一个安装包即可覆盖升级，安装记录沿用 AppId `srf-27.Ara`，保留 `ara.toml`、设备密钥和每用户偏好。便携包解压后在 `ara` 目录运行 `ara-gui.exe`。
+安装完成后，从开始菜单打开「Ara」，再导入服务器验证 JSON。再次打开同版本安装器会显示已安装的版本、目录和卸载选项。较新版可覆盖升级。使用旧版 0.2.0 的用户可下载并运行 0.2.1 安装器，升级后即可使用内置更新检查。升级和修复沿用当前用户已登记的目录与 AppId `srf-27.Ara`，保留 `ara.toml`、设备密钥和每用户偏好。已为所有用户安装的副本应使用原安装器升级。便携包解压后在 `ara` 目录运行 `ara-gui.exe`。
 
 从 Windows「已安装的应用」卸载 Ara。卸载器先请求安装目录中的 Ara 正常退出，再依据 Inno Setup 的安装记录清理部署的文件、开始菜单快捷方式和安装注册表记录。普通卸载会删除具有 Ara 归属标记的 `%APPDATA%\Ara\desktop-settings.json`。选择「清除本机配置和设备身份」会同时删除安装目录下的 `ara.toml` 和默认 `%APPDATA%\Ara\identity.key`。重装后 Ara 会生成新的设备公钥。无人值守卸载可用 `/VERYSILENT`，同时指定 `/CLEARLOCALDATA` 才会清除这两项。
 
 发送源文件、收件、断点续传数据、日志、验证文件和自定义语言包保留原位，包括用户保存到安装根目录的日志。旧版留下的昵称、验证文件路径指针和 CLI 共用的房间快照保留在用户资料目录。「已安装的应用」启动的卸载器会写入详细日志，清理失败时可查到路径和 Windows 错误。
+
+### GitHub 版本更新
+
+Windows 桌面端启动后查询 GitHub 最新的稳定发行版。确认「下载并安装」后，Ara 核对安装器与发布资产的 SHA-256、文件大小及版本，再启动正常安装向导。便携版通过发布页获取新便携包。
+
+发布时将 Windows 桌面项目的 `Version` 设置为新版本，使用对应的 `vX.Y.Z` 标签发布稳定版，并上传同版本的 `Ara-Setup-x64.exe`。需要提醒用户备份、说明文件格式变化或限制直接升级时，额外上传 UTF-8 格式的 `ara-update.json`，例如：
+
+```json
+{
+  "minimumVersion": "0.2.1",
+  "warning": "此次升级会迁移本地数据。请先备份配置和接收目录。"
+}
+```
+
+两个字段都可省略。`minimumVersion` 是允许运行此安装器的最低来源版本，低于该版本时桌面端只提供发布说明入口。`warning` 会在安装前显示。可用版本更换主版本号，或从一个 `0.x` 次版本跨到另一个时，桌面端也会主动提示检查兼容性和备份文件。
 
 ## 安装（离线优先，不依赖装 Rust）
 
@@ -62,4 +77,4 @@ ARA_PREFIX=/tmp/ara-test bash scripts/install.sh target/dist/ara && /tmp/ara-tes
 
 ## 已知限制
 
-- 未做服务化（systemd / Windows 服务）与自动升级，需要时再加。
+- 未做服务化（systemd / Windows 服务）。

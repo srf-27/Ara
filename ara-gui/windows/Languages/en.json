@@ -211,6 +211,7 @@
     "settings.open_languages": "Open language folder",
     "settings.sound": "Incoming request sound",
     "settings.sound_description": "Set the volume for new incoming requests.",
+    "settings.version": "Current version: {0}",
     "settings.volume": "Incoming request sound volume",
     "startup.browse": "Browse rooms",
     "startup.message": "Browse and refresh rooms without administrator rights. Run as administrator to create or join a room, connect directly, or transfer files.",
@@ -228,6 +229,21 @@
     "status.unavailable": "Signaling server unavailable",
     "tray.incoming": "{0} from {1}",
     "tray.restore": "Ara · Open window",
-    "tray.title": "Incoming file"
+    "tray.title": "Incoming file",
+    "update.back_up": "This update may change compatibility or file formats. Review the release notes and back up your configuration and files before installing.",
+    "update.compatibility_unknown": "The release's upgrade requirements could not be verified. Check the release notes before installing.",
+    "update.details": "View update",
+    "update.downloading": "Downloading and verifying the installer…",
+    "update.failed": "Could not download or start the update: {0}",
+    "update.install": "Download and install",
+    "update.later": "Later",
+    "update.leave_room": "Leave the current room or direct connection before installing the update.",
+    "update.no_installer": "This release does not provide a verifiable Windows installer.",
+    "update.notes": "Release notes",
+    "update.portable": "For a portable copy, download the new Windows portable package from the release page.",
+    "update.requires_version": "Updating from this version is unsupported. Upgrade to at least {0} first.",
+    "update.title": "Ara {0} is available",
+    "update.version": "Current version {0}. Available version {1}.",
+    "update.wrong_package": "The downloaded installer does not match the published release."
   }
 }

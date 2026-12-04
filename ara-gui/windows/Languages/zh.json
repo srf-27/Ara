@@ -211,6 +211,7 @@
     "settings.open_languages": "打开语言目录",
     "settings.sound": "收件提示音",
     "settings.sound_description": "调整新收件请求的提示音音量。",
+    "settings.version": "当前版本：{0}",
     "settings.volume": "收件提示音音量",
     "startup.browse": "浏览房间",
     "startup.message": "无需管理员权限即可查看和刷新房间。创建或加入房间、离线直连和文件传输需要管理员权限。",
@@ -228,6 +229,21 @@
     "status.unavailable": "信令服务器不可用",
     "tray.incoming": "{1} 发来了 {0}",
     "tray.restore": "Ara · 打开窗口",
-    "tray.title": "有文件等待接收"
+    "tray.title": "有文件等待接收",
+    "update.back_up": "此次更新可能影响兼容性或文件格式。安装前请查看发布说明，并备份配置和文件。",
+    "update.compatibility_unknown": "无法核验该版本的升级要求。请先查看发布说明。",
+    "update.details": "查看更新",
+    "update.downloading": "正在下载安装器并校验…",
+    "update.failed": "无法下载或启动更新：{0}",
+    "update.install": "下载并安装",
+    "update.later": "稍后",
+    "update.leave_room": "请先退出当前房间或断开直连，再安装更新。",
+    "update.no_installer": "该版本未提供可校验的 Windows 安装器。",
+    "update.notes": "发布说明",
+    "update.portable": "便携版请从发布页下载新的 Windows 便携包。",
+    "update.requires_version": "当前版本无法直接升级。请先升级至 {0} 或更新版本。",
+    "update.title": "Ara {0} 已发布",
+    "update.version": "当前版本 {0}，可更新至 {1}。",
+    "update.wrong_package": "下载的安装器与发布版本不符。"
   }
 }

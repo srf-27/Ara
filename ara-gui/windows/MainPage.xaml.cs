@@ -66,6 +66,7 @@ public sealed partial class MainPage : Page
             try { backend.Start(); }
             catch (Win32Exception error) { ShowError("error.backend_start", error.Message); }
             if (!App.IsAdmin) await Startup();
+            if (!stopRequested) await CheckForUpdate();
         };
     }
 
@@ -73,6 +74,7 @@ public sealed partial class MainPage : Page
     {
         if (stopRequested) return;
         stopRequested = true;
+        updateCancellation.Cancel();
         activeDialog?.Hide();
         DisposeInbox();
         await backend.DisposeAsync();

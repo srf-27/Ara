@@ -229,7 +229,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "ara"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -254,13 +254,15 @@ dependencies = [
 
 [[package]]
 name = "ara-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ara",
  "eframe",
  "find-msvc-tools",
  "rfd",
+ "serde",
+ "serde_json",
  "single-instance",
  "time",
  "tokio",
@@ -271,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "ara-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ara",

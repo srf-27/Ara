@@ -1,0 +1,259 @@
+<Page
+    x:Class="Ara.Desktop.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
+    xmlns:controls="using:Ara.Desktop.Controls">
+    <Page.Resources>
+        <DataTemplate x:Key="WrappingLabel">
+            <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+        </DataTemplate>
+        <Thickness x:Key="NavigationViewContentMargin">0,0,0,0</Thickness>
+        <Thickness x:Key="NavigationViewContentGridBorderThickness">1,1,0,0</Thickness>
+        <CornerRadius x:Key="NavigationViewContentGridCornerRadius">8,0,0,0</CornerRadius>
+    </Page.Resources>
+    <Grid>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <VisualState x:Name="NavigationViewExpanded"/>
+                <VisualState x:Name="NavigationViewCompact">
+                    <VisualState.Setters>
+                        <Setter Target="ScrollViewerContent.Margin" Value="24,24,24,0"/>
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="NavigationViewMinimal">
+                    <VisualState.Setters>
+                        <Setter Target="ScrollViewerContent.Margin" Value="12,16,12,0"/>
+                        <Setter Target="ContentFrame.Padding" Value="0,12,0,0"/>
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <Grid x:Name="TitleBar" Height="48" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="CaptionLeft" Width="0"/>
+                <ColumnDefinition Width="48"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="CaptionRight" Width="0"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="NavigationToggle" Grid.Column="1" Width="40" Height="36" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Background="Transparent" BorderThickness="0" Click="ToggleNavigation"
+                AutomationProperties.Name="{x:Bind T('nav.menu'), Mode=OneWay}"
+                ToolTipService.ToolTip="{x:Bind T('nav.menu'), Mode=OneWay}">
+                <FontIcon Glyph="&#xE700;" FontSize="16"/>
+            </Button>
+            <Grid x:Name="TitleBarDragRegion" Grid.Column="2" Background="Transparent" ColumnSpacing="8" Padding="8,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Image x:Name="TitleBarIcon" Width="20" Height="20" AutomationProperties.AccessibilityView="Raw"/>
+                <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                    Text="{x:Bind AppTitle}" FontSize="12"/>
+            </Grid>
+        </Grid>
+        <muxc:NavigationView x:Name="NavigationView" Grid.Row="1"
+            IsSettingsVisible="False" IsBackButtonVisible="Collapsed"
+            CompactModeThresholdWidth="760" ExpandedModeThresholdWidth="1008"
+            IsPaneToggleButtonVisible="False" IsTitleBarAutoPaddingEnabled="False"
+            AlwaysShowHeader="False" SelectionChanged="NavigationChanged"
+            DisplayModeChanged="NavigationDisplayModeChanged">
+            <muxc:NavigationView.MenuItems>
+                <muxc:NavigationViewItem x:Name="ConnectionNavigation" Tag="0" AutomationProperties.Name="{x:Bind T('nav.connect'), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind T('nav.connect'), Mode=OneWay}">
+                    <muxc:NavigationViewItem.Icon><FontIcon Glyph="&#xE71B;"/></muxc:NavigationViewItem.Icon>
+                    <TextBlock Text="{x:Bind T('nav.connect'), Mode=OneWay}" TextWrapping="Wrap"/>
+                </muxc:NavigationViewItem>
+                <muxc:NavigationViewItem Tag="1" AutomationProperties.Name="{x:Bind T('nav.transfer'), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind T('nav.transfer'), Mode=OneWay}">
+                    <muxc:NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;"/></muxc:NavigationViewItem.Icon>
+                    <TextBlock Text="{x:Bind T('nav.transfer'), Mode=OneWay}" TextWrapping="Wrap"/>
+                </muxc:NavigationViewItem>
+                <muxc:NavigationViewItem Tag="2" AutomationProperties.Name="{x:Bind T('nav.diagnostics'), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind T('nav.diagnostics'), Mode=OneWay}">
+                    <muxc:NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></muxc:NavigationViewItem.Icon>
+                    <TextBlock Text="{x:Bind T('nav.diagnostics'), Mode=OneWay}" TextWrapping="Wrap"/>
+                </muxc:NavigationViewItem>
+                <muxc:NavigationViewItem Tag="settings" AutomationProperties.Name="{x:Bind T('nav.settings'), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind T('nav.settings'), Mode=OneWay}">
+                    <muxc:NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></muxc:NavigationViewItem.Icon>
+                    <TextBlock Text="{x:Bind T('nav.settings'), Mode=OneWay}" TextWrapping="Wrap"/>
+                </muxc:NavigationViewItem>
+            </muxc:NavigationView.MenuItems>
+            <Grid RowSpacing="0">
+                <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <ScrollViewer x:Name="ContentRootScrollViewer" HorizontalScrollMode="Disabled">
+                    <Grid x:Name="ScrollViewerContent" Margin="56,32,56,0">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <TextBlock x:Name="HeaderTextBlock" Text="{x:Bind T('nav.connect'), Mode=OneWay}" TextWrapping="Wrap" FontSize="24"/>
+                        <Frame Grid.Row="1" x:Name="ContentFrame" Padding="0,12,0,24">
+                            <StackPanel Spacing="12">
+                                <InfoBar x:Name="Feedback" IsOpen="False" IsClosable="False"/>
+                                <StackPanel x:Name="ConnectPanel" Spacing="12">
+                                    <TextBlock x:Name="ConnectionSetupLabel" Text="{x:Bind T('connection.setup'), Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <InfoBar x:Name="ServerValidationFeedback" IsOpen="False" IsClosable="False" Severity="Error"/>
+                                    <controls:ExpandableSettingControl x:Name="AccessSetting" Title="{x:Bind T('access.title'), Mode=OneWay}" Description="{x:Bind T('access.description'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE8A5;"/></controls:ExpandableSettingControl.Icon>
+                                        <controls:WrapPanel Spacing="8">
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="CopyAccessButton" Content="{x:Bind T('common.copy_path'), Mode=OneWay}" Click="CopyAccess"/>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ClearAccessButton" Content="{x:Bind T('access.clear'), Mode=OneWay}" Click="ClearAccess"/>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="AccessFileButton" Content="{x:Bind T('common.choose_file'), Mode=OneWay}" Click="PickAccess"/>
+                                        </controls:WrapPanel>
+                                        <controls:ExpandableSettingControl.ExpandableContent>
+                                            <TextBlock x:Name="AccessDetails" Margin="16" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                                        </controls:ExpandableSettingControl.ExpandableContent>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('connection.manual_address'), Mode=OneWay}" Description="{x:Bind T('connection.address_description'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE774;"/></controls:ExpandableSettingControl.Icon>
+                                        <TextBox x:Name="ServerAddress" MaxWidth="240" HorizontalAlignment="Stretch" PlaceholderText="{x:Bind T('connection.address_hint'), Mode=OneWay}" AutomationProperties.Name="{x:Bind T('connection.address'), Mode=OneWay}" KeyDown="ServerKeyDown" TextChanged="ServerDraftChanged"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:WrapPanel x:Name="ConnectionActions" Spacing="8">
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ConnectButton" Content="{x:Bind T('connection.browse'), Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Click="ApplyServer"/>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('connection.direct'), Mode=OneWay}" Click="OpenDirect"/>
+                                    </controls:WrapPanel>
+                                </StackPanel>
+                                <StackPanel x:Name="HallPanel" Spacing="12" Visibility="Collapsed">
+                                    <TextBlock Text="{x:Bind T('room.public'), Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <controls:WrapPanel Spacing="8">
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="RefreshButton" Content="{x:Bind T('common.refresh'), Mode=OneWay}" Click="Refresh"/>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="JoinButton" Content="{x:Bind T('room.join_by_code'), Mode=OneWay}" Click="OpenJoin"/>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="CreateButton" Content="{x:Bind T('room.create'), Mode=OneWay}" Click="OpenCreate"/>
+                                    </controls:WrapPanel>
+                                    <TextBlock x:Name="HallMessage" TextWrapping="Wrap"/>
+                                    <ListView x:Name="RoomList" SelectionMode="None">
+                                        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
+                                    </ListView>
+                                    <controls:WrapPanel Spacing="8">
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ServerSettingsButton" Content="{x:Bind T('connection.setup_server'), Mode=OneWay}" Click="OpenServerSettings"/>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('connection.direct'), Mode=OneWay}" Click="OpenDirect"/>
+                                    </controls:WrapPanel>
+                                </StackPanel>
+                                <Grid x:Name="RoomPanel" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions><ColumnDefinition MaxWidth="320"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="12">
+                                        <TextBox x:Name="RoomNumber" Header="{x:Bind T('room.code'), Mode=OneWay}" HeaderTemplate="{StaticResource WrappingLabel}" MaxLength="6" AutomationProperties.Name="{x:Bind T('room.code'), Mode=OneWay}" KeyDown="RoomKeyDown"/>
+                                        <PasswordBox x:Name="RoomPassword" Header="{x:Bind T('room.password'), Mode=OneWay}" HeaderTemplate="{StaticResource WrappingLabel}" PasswordRevealMode="Peek" AutomationProperties.Name="{x:Bind T('room.password'), Mode=OneWay}" KeyDown="RoomKeyDown"/>
+                                        <TextBox x:Name="Nickname" Header="{x:Bind T('room.nickname'), Mode=OneWay}" HeaderTemplate="{StaticResource WrappingLabel}" AutomationProperties.Name="{x:Bind T('room.nickname'), Mode=OneWay}" KeyDown="RoomKeyDown"/>
+                                        <controls:WrapPanel Spacing="8">
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="SubmitRoomButton" Content="{x:Bind T('room.join'), Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Click="SubmitRoom"/>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('room.back'), Mode=OneWay}" Click="ReturnHall"/>
+                                        </controls:WrapPanel>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel x:Name="MembersPanel" Spacing="12" Visibility="Collapsed">
+                                    <TextBlock x:Name="RoomSummary" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                                    <controls:WrapPanel>
+                                        <TextBlock Text="{x:Bind T('room.members'), Mode=OneWay}" TextWrapping="Wrap"/>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('room.copy_code'), Mode=OneWay}" Click="CopyRoom"/>
+                                    </controls:WrapPanel>
+                                    <ListView x:Name="MemberList" SelectionMode="None">
+                                        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
+                                    </ListView>
+                                </StackPanel>
+                                <StackPanel x:Name="DirectPanel" Spacing="4" Visibility="Collapsed">
+                                    <TextBlock x:Name="DirectState" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock Text="{x:Bind T('direct.share'), Mode=OneWay}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('direct.device_key'), Mode=OneWay}" Description="{x:Bind T('direct.device_description'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE72E;"/></controls:ExpandableSettingControl.Icon>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('direct.copy_key'), Mode=OneWay}" Click="CopyDeviceKey"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('direct.own_port'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE968;"/></controls:ExpandableSettingControl.Icon>
+                                        <TextBox x:Name="DirectPort" Text="23947" Width="240" AutomationProperties.Name="{x:Bind T('direct.own_port'), Mode=OneWay}"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('direct.own_ip'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE774;"/></controls:ExpandableSettingControl.Icon>
+                                        <TextBox x:Name="OwnIp" Text="10.99.0.1" Width="240" AutomationProperties.Name="{x:Bind T('direct.own_ip'), Mode=OneWay}"/>
+                                    </controls:ExpandableSettingControl>
+                                    <TextBlock Text="{x:Bind T('direct.peer_details'), Mode=OneWay}" TextWrapping="Wrap" Margin="0,16,0,4"/>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('direct.endpoint'), Mode=OneWay}" Description="{x:Bind T('direct.endpoint_description'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE968;"/></controls:ExpandableSettingControl.Icon>
+                                        <TextBox x:Name="PeerEndpoint" PlaceholderText="192.168.1.12:23947" Width="240" AutomationProperties.Name="{x:Bind T('direct.endpoint'), Mode=OneWay}"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('direct.peer_key'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE72E;"/></controls:ExpandableSettingControl.Icon>
+                                        <TextBox x:Name="PeerKey" Width="240" AutomationProperties.Name="{x:Bind T('direct.peer_key'), Mode=OneWay}"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('direct.peer_ip'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE774;"/></controls:ExpandableSettingControl.Icon>
+                                        <TextBox x:Name="PeerIp" Text="10.99.0.2" Width="240" AutomationProperties.Name="{x:Bind T('direct.peer_ip'), Mode=OneWay}"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:WrapPanel Spacing="8" Margin="0,12,0,0">
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="DirectButton" Content="{x:Bind T('direct.start'), Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Click="SubmitDirect"/>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('connection.back'), Mode=OneWay}" Click="OpenConnection"/>
+                                    </controls:WrapPanel>
+                                </StackPanel>
+                                <StackPanel x:Name="TransferPanel" Spacing="12" Visibility="Collapsed">
+                                    <TextBlock Text="{x:Bind T('send.title'), Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <StackPanel Spacing="4">
+                                        <controls:ExpandableSettingControl Title="{x:Bind T('send.recipient'), Mode=OneWay}" Description="{x:Bind T('send.recipient_description'), Mode=OneWay}">
+                                            <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE77B;"/></controls:ExpandableSettingControl.Icon>
+                                            <ComboBox x:Name="Recipient" Width="240" IsEditable="True" AutomationProperties.Name="{x:Bind T('send.recipient'), Mode=OneWay}"/>
+                                        </controls:ExpandableSettingControl>
+                                        <controls:ExpandableSettingControl x:Name="FileSetting" Title="{x:Bind T('send.file'), Mode=OneWay}" Description="{x:Bind T('send.no_file'), Mode=OneWay}">
+                                            <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE8A5;"/></controls:ExpandableSettingControl.Icon>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="FileButton" Content="{x:Bind T('common.choose_file'), Mode=OneWay}" Click="PickSendFile"/>
+                                        </controls:ExpandableSettingControl>
+                                    </StackPanel>
+                                    <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="SendButton" Content="{x:Bind T('send.title'), Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Click="SendFile"/>
+                                    <TextBlock x:Name="SendAvailability" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="SendResult" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind T('receive.title'), Mode=OneWay}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                                    <controls:ExpandableSettingControl x:Name="ReceiveSetting" Title="{x:Bind T('receive.directory'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE8B7;"/></controls:ExpandableSettingControl.Icon>
+                                        <controls:WrapPanel Spacing="8">
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('common.copy_path'), Mode=OneWay}" Click="CopyReceiveDirectory"/>
+                                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ReceiveDirectoryButton" Content="{x:Bind T('receive.change_directory'), Mode=OneWay}" Click="PickReceiveDirectory"/>
+                                        </controls:WrapPanel>
+                                    </controls:ExpandableSettingControl>
+                                    <TextBlock x:Name="ReceiveResult" TextWrapping="Wrap"/>
+                                    <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="RetryReceive" Content="{x:Bind T('receive.retry'), Mode=OneWay}" Click="RetryListener"/>
+                                    <TextBlock x:Name="InboxHeading" Text="{x:Bind T('inbox.title'), Mode=OneWay}" TextWrapping="Wrap" FontWeight="SemiBold" IsTabStop="True"/>
+                                    <TextBlock x:Name="InboxEmpty" Text="{x:Bind T('inbox.empty'), Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <StackPanel x:Name="InboxItems" Spacing="8"/>
+                                </StackPanel>
+                                <StackPanel x:Name="LogPanel" Spacing="12" Visibility="Collapsed">
+                                    <controls:ExpandableSettingControl x:Name="DiagnosticSetting" Title="{x:Bind T('diagnostics.summary'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE9D9;"/></controls:ExpandableSettingControl.Icon>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('diagnostics.copy'), Mode=OneWay}" Click="CopySummary"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:WrapPanel Margin="0,8,0,0">
+                                        <TextBlock Text="{x:Bind T('log.title'), Mode=OneWay}" TextWrapping="Wrap"/>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('log.save'), Mode=OneWay}" Click="SaveLog"/>
+                                    </controls:WrapPanel>
+                                    <TextBlock x:Name="ExportResult" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                    <TextBox x:Name="LogText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="240" FontFamily="Cascadia Mono,Consolas" AutomationProperties.Name="{x:Bind T('log.title'), Mode=OneWay}"/>
+                                </StackPanel>
+                                <StackPanel x:Name="SettingsPanel" Spacing="12" Visibility="Collapsed">
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('settings.sound'), Mode=OneWay}" Description="{x:Bind T('settings.sound_description'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xE767;"/></controls:ExpandableSettingControl.Icon>
+                                        <Slider x:Name="SoundVolume" Width="180" Minimum="0" Maximum="100" StepFrequency="1" Value="50" AutomationProperties.Name="{x:Bind T('settings.volume'), Mode=OneWay}" ValueChanged="VolumeChanged"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:ExpandableSettingControl Title="{x:Bind T('settings.language'), Mode=OneWay}" Description="{x:Bind T('settings.language_description'), Mode=OneWay}">
+                                        <controls:ExpandableSettingControl.Icon><FontIcon Glyph="&#xF2B7;"/></controls:ExpandableSettingControl.Icon>
+                                        <ComboBox x:Name="LanguageChoice" MinWidth="140" MaxWidth="260" AutomationProperties.Name="{x:Bind T('settings.language'), Mode=OneWay}" SelectionChanged="LanguageChanged"/>
+                                    </controls:ExpandableSettingControl>
+                                    <controls:WrapPanel>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('settings.open_languages'), Mode=OneWay}" Click="OpenLanguages"/>
+                                        <Button ContentTemplate="{StaticResource WrappingLabel}" Content="{x:Bind T('settings.copy_template'), Mode=OneWay}" Click="CopyLanguageTemplate"/>
+                                    </controls:WrapPanel>
+                                    <TextBlock x:Name="LanguageFeedback" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Frame>
+                    </Grid>
+                </ScrollViewer>
+                <Grid Grid.Row="1" Margin="24,8" RowSpacing="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                    <controls:WrapPanel Grid.Row="1">
+                        <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+                        <controls:WrapPanel>
+                            <controls:WrapPanel x:Name="ServerActions" Visibility="Collapsed">
+                                <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ApplyServerButton" Style="{StaticResource AccentButtonStyle}" Click="ApplyServer"/>
+                                <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ReturnServerButton" Content="{x:Bind T('room.back'), Mode=OneWay}" Click="ReturnFromServerSettings"/>
+                            </controls:WrapPanel>
+                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="DisconnectButton" Content="{x:Bind T('common.disconnect'), Mode=OneWay}" Click="Disconnect"/>
+                            <Button ContentTemplate="{StaticResource WrappingLabel}" x:Name="ElevateButton" Content="{x:Bind T('common.elevate'), Mode=OneWay}" Click="Elevate"/>
+                        </controls:WrapPanel>
+                    </controls:WrapPanel>
+                    <Border Grid.Row="2" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                </Grid>
+            </Grid>
+        </muxc:NavigationView>
+    </Grid>
+</Page>

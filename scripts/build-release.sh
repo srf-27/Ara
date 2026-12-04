@@ -15,8 +15,8 @@ else
   bin_dir="$target_dir/release"
   case "$plat" in
     *-pc-windows-msvc)
-      cargo build --release --locked --workspace
-      files=("ara.exe" "ara-gui.exe" "ara-server.exe")
+      pwsh -NoProfile -File "$root/scripts/build-windows.ps1"
+      exit
       ;;
     *-linux-*)
       cargo build --release --locked -p ara -p ara-server
@@ -30,7 +30,7 @@ out="$root/target/dist/ara"
 rm -rf "$out"
 mkdir -p "$out"
 for f in "${files[@]}"; do cp "$bin_dir/$f" "$out/"; done
-cp ara.toml.example "$out/"
+cp ara.toml.example LICENSE "$out/"
 cp docs/packaging.md "$out/README.md"
 if [[ "$plat" == *-pc-windows-msvc ]]; then cp ara/vendor/wintun.dll "$out/"; fi
 tar -czf "$root/target/dist/ara-$plat.tar.gz" -C "$root/target/dist" ara

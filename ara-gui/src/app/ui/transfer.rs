@@ -9,7 +9,7 @@ impl AraApp {
     pub(super) fn ui_transfer(&mut self, ui: &mut egui::Ui) {
         section(ui, "发送文件", |ui| {
             let target = self.send_target();
-            if let Err(reason) = target {
+            if let Err((_, reason)) = target {
                 if !self.sending {
                     ui.label(reason);
                 }
@@ -84,14 +84,14 @@ impl AraApp {
             if send.clicked() {
                 self.send_file();
             }
-            if let Err(reason) = target {
+            if let Err((_, reason)) = target {
                 ui.ctx()
                     .accesskit_node_builder(send.id, |node| node.set_description(reason));
             }
-            if !self.send_result.is_empty() {
+            if !self.send_result.text.is_empty() {
                 ui.separator();
                 ui.add(egui::Label::new(&self.send_label).wrap().selectable(true));
-                status_label(ui, &self.send_result);
+                status_label(ui, &self.send_result.text);
             }
         });
 

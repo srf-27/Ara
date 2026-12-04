@@ -35,7 +35,7 @@ impl AraApp {
                     for line in &self.log {
                         let level = if line.err { "错误" } else { "信息" };
                         let mut text =
-                            egui::RichText::new(format!("{} [{level}] {}", line.ts, line.msg));
+                            egui::RichText::new(format!("{} [{level}] {}", line.ts, line.msg.text));
                         if line.err {
                             text = text.color(ui.visuals().error_fg_color);
                         }

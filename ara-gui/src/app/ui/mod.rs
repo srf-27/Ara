@@ -211,7 +211,7 @@ impl AraApp {
             ui.strong(summary);
             if let Some((label, result)) = action {
                 if ui.add_enabled(!modal, egui::Button::new(label)).clicked() {
-                    self.disconnect(result);
+                    self.disconnect(super::UiMessage::new("status.disconnected", result));
                     if label == "退出房间" {
                         self.connection_tab = Tab::Hall;
                         if !matches!(self.tab, Tab::Transfer | Tab::Log) {
@@ -231,7 +231,11 @@ impl AraApp {
                 self.exiting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Err(error) => self.error(format!("未取得管理员权限，可继续浏览大厅。{error}")),
+            Err(error) => self.error(super::UiMessage::with(
+                "error.elevation",
+                "未取得管理员权限，可继续浏览大厅。",
+                error,
+            )),
         }
     }
 
@@ -310,7 +314,11 @@ impl AraApp {
             if let Some((request, reply, _)) = self.incoming.take() {
                 let _ = reply.send(Err("acceptance timed out"));
                 self.receive_result = format!("已超时拒绝：{}", request.name);
-                self.note(self.receive_result.clone());
+                self.note(super::UiMessage::with(
+                    "log.receive_expired",
+                    "已超时拒绝：",
+                    request.name,
+                ));
             }
         } else if self
             .incoming
@@ -385,7 +393,7 @@ impl AraApp {
                         }
                         if self.status_error {
                             ui.horizontal_wrapped(|ui| {
-                                ui.colored_label(ui.visuals().error_fg_color, &self.status);
+                                ui.colored_label(ui.visuals().error_fg_color, &self.status.text);
                                 if self.tab != Tab::Log && ui.button("查看诊断").clicked() {
                                     if self.tab != Tab::Transfer {
                                         self.connection_tab = self.tab;

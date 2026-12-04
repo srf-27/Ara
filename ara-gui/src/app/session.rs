@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use ara::config::ResolvedConfig;
-use ara::transfer::{self, Acceptor, ReceiveNotify};
+use ara::transfer::{self, Acceptor, Inbox, ReceiveNotify};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{GuiEvent, Msg};
@@ -31,6 +31,7 @@ impl Session {
         gen: u64,
         tx: Sender<Msg>,
         repaint: eframe::egui::Context,
+        inbox: Option<Inbox>,
     ) -> Result<Self> {
         let (stop, stopped) = oneshot::channel();
         let (requests, rx) = mpsc::unbounded_channel();
@@ -45,14 +46,14 @@ impl Session {
                     let result = rt.block_on(async {
                         tokio::select! {
                             _ = stopped => Ok(()),
-                            result = run(cfg, dir, rx, &emit) => result,
+                            result = run(cfg, dir, rx, &emit, inbox) => result,
                         }
                     });
                     drop(rt);
                     result.map_err(std::io::Error::other)
                 });
                 if let Err(error) = result {
-                    emit(GuiEvent::Failed(format!("连接终止：{error:#}")));
+                    emit(GuiEvent::Failed(format!("{error:#}")));
                 }
             })?;
         Ok(Self {
@@ -79,6 +80,7 @@ async fn run(
     dir: PathBuf,
     rx: mpsc::UnboundedReceiver<Request>,
     emit: &(impl Fn(GuiEvent) + Clone + Send + Sync + 'static),
+    inbox: Option<Inbox>,
 ) -> Result<()> {
     let (events, mut incoming) = mpsc::unbounded_channel();
     let (from_tx, from_rx) = mpsc::channel(256);
@@ -108,7 +110,7 @@ async fn run(
                 result = ara::device::forward(device, from_tx, to_rx) => {
                     anyhow::bail!("虚拟网卡已停止：{result:?}");
                 }
-                _ = transfers(vip, dir, rx, emit) => anyhow::bail!("文件传输会话已结束")
+                _ = transfers(vip, dir, rx, emit, inbox) => anyhow::bail!("文件传输会话已结束")
             }
         } => result,
         _ = async {
@@ -125,6 +127,7 @@ async fn transfers(
     dir: PathBuf,
     mut rx: mpsc::UnboundedReceiver<Request>,
     emit: &(impl Fn(GuiEvent) + Clone + Send + Sync + 'static),
+    inbox: Option<Inbox>,
 ) {
     let accept_event = emit.clone();
     let acceptor: Acceptor = Arc::new(move |req| {
@@ -145,8 +148,12 @@ async fn transfers(
     let listen = || async {
         let listener = tokio::net::TcpListener::bind((vip, transfer::TRANSFER_PORT)).await?;
         emit(GuiEvent::Listener(Ok(())));
-        transfer::serve_listener_events(listener, dir.clone(), acceptor.clone(), notify.clone())
-            .await
+        if let Some(inbox) = &inbox {
+            transfer::serve_queued(listener, dir.clone(), inbox.clone(), notify.clone()).await
+        } else {
+            transfer::serve_listener_events(listener, dir.clone(), acceptor.clone(), notify.clone())
+                .await
+        }
     };
     let mut listener = Some(Box::pin(listen()));
     let mut sending = tokio::task::JoinSet::new();

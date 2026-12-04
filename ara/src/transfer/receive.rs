@@ -14,7 +14,8 @@ use tokio::{
 };
 
 use super::{
-    wire::{hash_file, read_json, write_json, Final, Reply, Request},
+    queue::{self, Inbox, State},
+    wire::{hash_file, read_json, write_json, Final, Reply, ReplyStatus, Request},
     CHUNK, IO_TIMEOUT,
 };
 
@@ -155,6 +156,30 @@ pub async fn serve_listener_events(
     accept: Acceptor,
     notify: ReceiveNotify,
 ) -> Result<()> {
+    serve_transfers(listener, dir, Receiver::Interactive(accept), notify).await
+}
+
+pub async fn serve_queued(
+    listener: TcpListener,
+    dir: PathBuf,
+    inbox: Inbox,
+    notify: ReceiveNotify,
+) -> Result<()> {
+    serve_transfers(listener, dir, Receiver::Queued(inbox), notify).await
+}
+
+#[derive(Clone)]
+enum Receiver {
+    Interactive(Acceptor),
+    Queued(Inbox),
+}
+
+async fn serve_transfers(
+    listener: TcpListener,
+    dir: PathBuf,
+    receiver: Receiver,
+    notify: ReceiveNotify,
+) -> Result<()> {
     let mut transfers = tokio::task::JoinSet::new();
     loop {
         let (stream, source) = tokio::select! {
@@ -162,49 +187,158 @@ pub async fn serve_listener_events(
             _ = transfers.join_next(), if !transfers.is_empty() => continue,
         };
         let dir = dir.clone();
-        let accept = accept.clone();
+        let receiver = receiver.clone();
         let notify = notify.clone();
         transfers.spawn(async move {
-            if let Err(e) = handle(stream, source, dir, &accept, &notify).await {
+            if let Err(e) = handle(stream, source, dir, &receiver, &notify).await {
                 notify(ReceiveEvent::Failed(format!("{e:#}")));
             }
         });
     }
 }
 
-async fn reply(stream: &mut TcpStream, result: std::result::Result<u64, &str>) -> Result<()> {
+pub(super) async fn reply(
+    stream: &mut TcpStream,
+    result: std::result::Result<u64, &str>,
+    status: Option<ReplyStatus>,
+) -> Result<()> {
     let response = match result {
         Ok(offset) => Reply {
             accept: true,
             offset,
             reason: String::new(),
+            status,
         },
         Err(reason) => Reply {
             accept: false,
             offset: 0,
             reason: reason.into(),
+            status,
         },
     };
-    write_json(stream, &response).await
+    tokio::time::timeout(IO_TIMEOUT, write_json(stream, &response)).await?
 }
 
 async fn handle(
     mut stream: TcpStream,
     source: SocketAddr,
     dir: PathBuf,
-    accept: &Acceptor,
+    receiver: &Receiver,
     notify: &ReceiveNotify,
 ) -> Result<()> {
     let req: Request = tokio::time::timeout(IO_TIMEOUT, read_json(&mut stream)).await??;
     let name = sanitize(&req.name)?;
     if req.sha256.len() != 64 || !req.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return reply(&mut stream, Err("invalid SHA-256")).await;
+        return reply(&mut stream, Err("invalid SHA-256"), None).await;
     }
-    let path = dir.join(&name);
-    tokio::fs::create_dir_all(&dir).await?;
+    let (mut ticket, dest) = match receiver {
+        Receiver::Queued(inbox) => {
+            let Some(mut ticket) = inbox.register(name.clone(), source.ip(), req.size, req.queue)
+            else {
+                return reply(
+                    &mut stream,
+                    Err("receiver busy; retry"),
+                    req.queue.then_some(ReplyStatus::Busy),
+                )
+                .await;
+            };
+            if let Some(reason) = ticket.wait(&mut stream).await? {
+                notify(ReceiveEvent::Rejected { name, reason });
+                return Ok(());
+            }
+            (Some(ticket), None)
+        }
+        Receiver::Interactive(accept) => {
+            let dest = match destination(&dir, &name, &req).await {
+                Ok(dest) => dest,
+                Err(error) => return preparation_failed(&mut stream, error).await,
+            };
+            if let Err(reason) = accept(Incoming {
+                name: name.clone(),
+                size: req.size,
+                source,
+                already_saved: dest.already_saved,
+            })
+            .await
+            {
+                notify(ReceiveEvent::Rejected { name, reason });
+                return reply(&mut stream, Err(reason), None).await;
+            }
+            (None, Some(dest))
+        }
+    };
+    let prepare = async {
+        let dest = match dest {
+            Some(dest) => dest,
+            None => destination(&dir, &name, &req).await?,
+        };
+        let partial = prepare_payload(&dest, &req).await?;
+        Ok((dest, partial))
+    };
+    let prepared = if ticket.is_some() && req.queue {
+        queue::while_preparing(&mut stream, prepare).await
+    } else {
+        prepare.await
+    };
+    let result = match prepared {
+        Ok((dest, Some(partial))) => {
+            receive(&mut stream, &req, &dest, partial, notify, &name).await
+        }
+        Ok((_dest, None)) => {
+            async {
+                reply(&mut stream, Ok(req.size), None).await?;
+                finish(&mut stream, &name, notify, Ok(())).await
+            }
+            .await
+        }
+        Err(error) => preparation_failed(&mut stream, error).await,
+    };
+    if let Some(ticket) = ticket.take() {
+        match &result {
+            Ok(()) => ticket.finish(State::Saved, None),
+            Err(error) if disconnected(error) => ticket.finish(State::Disconnected, None),
+            Err(error) => ticket.finish(State::Failed, Some(format!("{error:#}"))),
+        }
+    }
+    result
+}
+
+fn disconnected(error: &anyhow::Error) -> bool {
+    error.chain().any(|error| {
+        error.is::<tokio::time::error::Elapsed>()
+            || error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                matches!(
+                    error.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::NotConnected
+                )
+            })
+    })
+}
+
+async fn preparation_failed(stream: &mut TcpStream, error: anyhow::Error) -> Result<()> {
+    if !disconnected(&error) {
+        reply(stream, Err(&format!("{error:#}")), None).await?;
+    }
+    Err(error)
+}
+
+struct Destination {
+    path: PathBuf,
+    staging: PathBuf,
+    already_saved: bool,
+    _lock: std::fs::File,
+}
+
+async fn destination(dir: &Path, name: &str, req: &Request) -> Result<Destination> {
+    let path = dir.join(name);
+    tokio::fs::create_dir_all(dir).await?;
     let root = dir.join(STAGING);
     create_staging_dir(&root).await?;
-    let staging = root.join(&name);
+    let staging = root.join(name);
     create_staging_dir(&staging).await?;
     let lock = tokio::fs::OpenOptions::new()
         .read(true)
@@ -218,7 +352,7 @@ async fn handle(
     match lock.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => {
-            return reply(&mut stream, Err("busy: destination is in use")).await;
+            bail!("busy: destination is in use");
         }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
@@ -226,33 +360,20 @@ async fn handle(
     let already_saved = match tokio::fs::symlink_metadata(&path).await {
         Ok(meta) if meta.is_file() && meta.len() == req.size => {
             if hash_file(&path).await? != req.sha256 {
-                return reply(&mut stream, Err("file already exists; rename and retry")).await;
+                bail!("file already exists; rename and retry");
             }
             true
         }
-        Ok(_) => return reply(&mut stream, Err("file already exists; rename and retry")).await,
+        Ok(_) => bail!("file already exists; rename and retry"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(e.into()),
     };
-    if let Err(reason) = accept(Incoming {
-        name: name.clone(),
-        size: req.size,
-        source,
+    Ok(Destination {
+        path,
+        staging,
         already_saved,
+        _lock: lock,
     })
-    .await
-    {
-        notify(ReceiveEvent::Rejected { name, reason });
-        return reply(&mut stream, Err(reason)).await;
-    }
-    if !already_saved {
-        return receive(&mut stream, &req, &staging, &path, notify, &name).await;
-    }
-    if hash_file(&path).await? != req.sha256 {
-        return reply(&mut stream, Err("destination changed; rename and retry")).await;
-    }
-    reply(&mut stream, Ok(req.size)).await?;
-    finish(&mut stream, &name, notify, Ok(())).await
 }
 
 async fn finish(
@@ -272,7 +393,10 @@ async fn finish(
         ok: result.is_ok(),
         reason,
     };
-    let ack = write_json(stream, &response).await;
+    let ack = tokio::time::timeout(IO_TIMEOUT, write_json(stream, &response))
+        .await
+        .context("send completion timed out")
+        .and_then(|result| result);
     result?;
     if let Err(error) = ack {
         tracing::warn!("file saved, but the final transfer acknowledgement failed: {error:#}");
@@ -293,49 +417,68 @@ async fn create_staging_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+struct Partial {
+    file: tokio::fs::File,
+    offset: u64,
+    digest: Sha256,
+}
+
+async fn prepare_payload(dest: &Destination, req: &Request) -> Result<Option<Partial>> {
+    if dest.already_saved {
+        if hash_file(&dest.path).await? != req.sha256 {
+            bail!("destination changed; rename and retry");
+        }
+        return Ok(None);
+    }
+    let partial = dest.staging.join("data.part");
+    let state = dest.staging.join("checkpoint.json");
+    let verified = dest.staging.join("verified");
+    let mut buf = vec![0u8; CHUNK];
+    // The verified name may also link to a previously published file. Never open it for writing.
+    tokio::fs::remove_file(&verified)
+        .await
+        .or_else(ignore_missing)?;
+    if tokio::fs::symlink_metadata(&partial)
+        .await
+        .is_ok_and(|meta| !meta.is_file())
+    {
+        bail!("invalid temporary file");
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&partial)
+        .await?;
+    let (offset, digest) = resume(&mut file, &state, req, &mut buf).await?;
+    file.set_len(offset).await?;
+    file.seek(std::io::SeekFrom::Start(offset)).await?;
+    Ok(Some(Partial {
+        file,
+        offset,
+        digest,
+    }))
+}
+
 async fn receive(
     stream: &mut TcpStream,
     req: &Request,
-    staging: &Path,
-    path: &Path,
+    dest: &Destination,
+    Partial {
+        mut file,
+        mut offset,
+        mut digest,
+    }: Partial,
     notify: &ReceiveNotify,
     name: &str,
 ) -> Result<()> {
+    let staging = &dest.staging;
     let partial = staging.join("data.part");
     let state = staging.join("checkpoint.json");
     let verified = staging.join("verified");
     let mut buf = vec![0u8; CHUNK];
-    let prepare = async {
-        // The verified name may also link to a previously published file. Never open it for writing.
-        tokio::fs::remove_file(&verified)
-            .await
-            .or_else(ignore_missing)?;
-        if tokio::fs::symlink_metadata(&partial)
-            .await
-            .is_ok_and(|meta| !meta.is_file())
-        {
-            bail!("invalid temporary file");
-        }
-        let mut file = tokio::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&partial)
-            .await?;
-        let (offset, digest) = resume(&mut file, &state, req, &mut buf).await?;
-        file.set_len(offset).await?;
-        file.seek(std::io::SeekFrom::Start(offset)).await?;
-        Ok::<_, anyhow::Error>((file, offset, digest))
-    };
-    let (mut file, mut offset, mut digest) = match prepare.await {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            reply(stream, Err("cannot prepare receive file")).await?;
-            return Err(error);
-        }
-    };
-    reply(stream, Ok(offset)).await?;
+    reply(stream, Ok(offset), None).await?;
     let result = async {
         let mut saved = offset;
         while offset < req.size {
@@ -375,7 +518,7 @@ async fn receive(
             bail!("checksum mismatch");
         }
         tokio::fs::rename(&partial, &verified).await?;
-        if let Err(error) = tokio::fs::hard_link(&verified, path).await {
+        if let Err(error) = tokio::fs::hard_link(&verified, &dest.path).await {
             tokio::fs::rename(&verified, &partial).await?;
             return Err(error).context("publish verified file without overwriting destination");
         }

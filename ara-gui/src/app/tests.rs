@@ -78,7 +78,7 @@ fn browsing_mode_blocks_both_session_entry_points() {
     for direct in [false, true] {
         app.connect(direct);
         assert!(app.phase == Phase::Idle && app.session.is_none());
-        assert!(app.status.contains("管理员"));
+        assert!(app.status.text.contains("管理员"));
     }
 }
 
@@ -147,8 +147,11 @@ fn room_actions_require_a_server_and_an_idle_session() {
     app.select_room(false, Some("ABC234".into()));
     assert!(app.tab == Tab::Room);
     app.password = "previous room password".into();
+    app.error(UiMessage::new("error.join_password", "请输入房间密码"));
     app.select_room(false, Some("DEF567".into()));
     assert!(app.password.is_empty());
+    assert!(!app.status_error);
+    assert_eq!(app.status.key, "status.online");
 
     app.phase = Phase::Connected;
     app.select_room(false, Some("ABC234".into()));
@@ -169,6 +172,6 @@ fn direct_connection_validates_its_own_form_before_server_address() {
     let mut app = AraApp::empty();
     app.server.clear();
     app.connect(true);
-    assert!(app.status.contains("对端地址"));
+    assert!(app.status.text.contains("对端地址"));
     assert!(app.session.is_none());
 }

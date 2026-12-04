@@ -10,6 +10,19 @@ pub(super) struct Request {
     pub(super) name: String,
     pub(super) size: u64,
     pub(super) sha256: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) queue: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReplyStatus {
+    Queued,
+    KeepAlive,
+    Rejected,
+    Expired,
+    Cancelled,
+    Busy,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -17,6 +30,8 @@ pub(super) struct Reply {
     pub(super) accept: bool,
     pub(super) offset: u64,
     pub(super) reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<ReplyStatus>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

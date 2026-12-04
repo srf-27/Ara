@@ -1,7 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-//! Windows GUI: room form, member list, connection state, TUN data plane and
-//! log panel. Console-less by design (`windows_subsystem = "windows"`).
+//! Windows XAML launcher and Rust session backend. Other platforms use egui.
 
 mod app;
 mod platform;
@@ -13,6 +12,34 @@ use platform::{make_tray_icon, setup_tray_events, ICON_RGBA};
 use theme::{setup_fonts, setup_visuals};
 
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().any(|arg| arg == "--backend") {
+        app::bridge::run().map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+        return Ok(());
+    }
+    if cfg!(windows) {
+        let executable =
+            std::env::current_exe().map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+        let adjacent = executable.with_file_name("Ara.Desktop.exe");
+        let published = executable
+            .parent()
+            .and_then(std::path::Path::parent)
+            .map(|target| target.join("dist/ara/Ara.Desktop.exe"));
+        let desktop = if adjacent.is_file() {
+            Some(adjacent)
+        } else {
+            published.filter(|path| path.is_file())
+        };
+        let desktop = desktop.ok_or_else(|| {
+            eframe::Error::AppCreation(Box::new(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Build the Windows client with scripts/build-windows.ps1",
+            )))
+        })?;
+        std::process::Command::new(desktop)
+            .spawn()
+            .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+        return Ok(());
+    }
     let mut instance = single_instance::SingleInstance::new("ara-gui").ok();
     if platform::is_admin() && std::env::args_os().any(|arg| arg == "--elevated-restart") {
         for _ in 0..40 {

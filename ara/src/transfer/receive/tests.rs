@@ -19,6 +19,7 @@ async fn resume_rejects_checkpoint_with_changed_prefix() {
         name: "test".into(),
         size: 4,
         sha256: "whole-file-hash".into(),
+        queue: false,
     };
     let state = dir.join("checkpoint.json");
     let record = Checkpoint {
@@ -66,6 +67,7 @@ async fn destination_isolation_and_lost_ack() {
         name: name.to_string(),
         size: 3,
         sha256: format!("{:x}", Sha256::digest(b"new")),
+        queue: false,
     };
     async fn offer(address: SocketAddr, req: Request) -> (TcpStream, Reply) {
         let mut connection = TcpStream::connect(address).await.unwrap();

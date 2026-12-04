@@ -8,19 +8,52 @@
 
 ### Server（信令服务端）
 
-- Linux x64 下载 [Linux 压缩包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz)，解压后运行 `./ara/ara-server --help`。
-- Windows x64 下载 [Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz)，解压后在 PowerShell 运行 `.\ara\ara-server.exe --help`。
+**Linux x64**（[Linux 压缩包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz)）
+
+```sh
+curl -fLO https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz &&
+tar -xzf ara-x86_64-unknown-linux-musl.tar.gz &&
+./ara/ara-server --help
+```
+
+**Windows x64 PowerShell**（[Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz)）
+
+```powershell
+curl.exe -fLO https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz
+tar.exe -xzf ara-x86_64-pc-windows-msvc.tar.gz
+.\ara\ara-server.exe --help
+```
 
 ### Client（命令行客户端）
 
-- Linux x64 下载 [Linux 压缩包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz)，解压后运行 `./ara/ara --help`。
-- Windows x64 下载 [Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz)，解压后在 PowerShell 运行 `.\ara\ara.exe --help`。保留同目录的 `wintun.dll`。
-- 查看房间可以用普通权限。创建虚拟网卡时，Windows 需要管理员权限，Linux 需要 root 权限。
+**Linux x64**（[Linux 压缩包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz)）
+
+```sh
+curl -fLO https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz &&
+tar -xzf ara-x86_64-unknown-linux-musl.tar.gz &&
+./ara/ara --help
+```
+
+**Windows x64 PowerShell**（[Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz)）
+
+```powershell
+curl.exe -fLO https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz
+tar.exe -xzf ara-x86_64-pc-windows-msvc.tar.gz
+.\ara\ara.exe --help
+```
+
+Windows 请保留与 `ara.exe` 同目录的 `wintun.dll`。查看房间可以用普通权限。创建虚拟网卡时，Windows 需要管理员权限，Linux 需要 root 权限。
 
 ### GUI（Windows 桌面客户端）
 
-- Windows 10 2004 及更新版本的 x64 用户下载 [Ara-Setup-x64.exe](https://github.com/srf-27/Ara/releases/latest/download/Ara-Setup-x64.exe)。双击离线安装，然后从开始菜单打开「Ara」。安装器也包含 CLI 和服务端程序。
-- 便携使用时，将 [Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz) 完整解压后运行 `ara\ara-gui.exe`。
+Windows 10 2004 及更新版本的 x64 用户可下载 [Ara-Setup-x64.exe](https://github.com/srf-27/Ara/releases/latest/download/Ara-Setup-x64.exe)，或在 PowerShell 中执行以下命令。安装后从开始菜单打开「Ara」。安装器也包含 CLI 和服务端程序。
+
+```powershell
+curl.exe -fLO https://github.com/srf-27/Ara/releases/latest/download/Ara-Setup-x64.exe
+Start-Process -FilePath .\Ara-Setup-x64.exe -Wait
+```
+
+便携使用时，按上面的 Windows 便携包命令下载并完整解压，然后在 PowerShell 运行 `.\ara\ara-gui.exe`。
 
 [最新发行版](https://github.com/srf-27/Ara/releases/latest) 提供源码归档。
 

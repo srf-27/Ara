@@ -4,6 +4,14 @@
 
 ## 构建
 
+Windows XAML 客户端需要 .NET 8 SDK、Rust MSVC 工具链以及 Windows SDK。最低运行系统为 Windows 10 2004。发布目录携带 .NET 和 Windows App SDK 运行库，离线安装包含这些文件。
+
+```powershell
+pwsh -File scripts/build-windows.ps1
+```
+
+发布目录中的 ara-gui.exe 启动 Ara.Desktop.exe，后者使用 ara-backend.exe 运行 Rust 会话。整个 ara 目录需一起分发。上游 DevToys 控件的 MIT 许可证保存在 LICENSE.DevToys.txt。
+
 ```sh
 bash scripts/build-release.sh                 # Windows：GUI、CLI 与服务端；Linux：CLI 与服务端
 bash scripts/build-release.sh --musl          # Linux musl：静态客户端和服务端
@@ -13,17 +21,21 @@ bash scripts/build-release.sh --musl          # Linux musl：静态客户端和�
 
 ### Windows x64 安装器
 
-Windows 发布包构建完毕后，在 PowerShell 里用 Inno Setup 编译安装器。`-dVCRuntime` 指向 Visual Studio C++ Build Tools 下的 `VC\Redist\MSVC\<版本>\x64\Microsoft.VC143.CRT\vcruntime140.dll`。 [Inno Setup 下载](https://jrsoftware.org/inno-setup/downloads)
+在发布命令中指定 Inno Setup 编译器和 Visual C++ 运行库。运行库位于 Visual Studio C++ Build Tools 下的 `VC\Redist\MSVC\<版本>\x64\Microsoft.VC143.CRT\vcruntime140.dll`。 [Inno Setup 下载](https://jrsoftware.org/inno-setup/downloads)
 
 ```powershell
-ISCC.exe '-dVCRuntime=C:\path\to\vcruntime140.dll' scripts\installer.iss
+pwsh -File scripts/build-windows.ps1 -InnoCompiler ISCC.exe -VCRuntime 'C:\path\to\vcruntime140.dll'
 ```
 
 编译器目录的 `Languages` 下有 `ChineseSimplified.isl` 时，安装器也会提供简体中文。 [Inno Setup 翻译文件](https://jrsoftware.org/inno-setup/translations)
 
 把 `target/dist/Ara-Setup-x64.exe` 发给 Windows x64 用户。双击即可选择安装目录，一次装好 GUI、CLI、服务端程序和所需的 Wintun、Visual C++ 运行库。安装过程可以离线完成。Wintun 虚拟网卡在 Ara 首次使用网卡功能时创建，此时 Windows 会提示授予管理员权限。
 
-安装完成后，从开始菜单打开「Ara」，再导入你收到的服务器验证 JSON。安装器保留已有的 `ara.toml`。
+安装完成后，从开始菜单打开「Ara」，再导入服务器验证 JSON。运行同一个安装包即可覆盖升级，安装记录沿用 AppId `srf-27.Ara`，保留 `ara.toml`、设备密钥和每用户偏好。便携包解压后在 `ara` 目录运行 `ara-gui.exe`。
+
+从 Windows「已安装的应用」卸载 Ara。卸载器先请求安装目录中的 Ara 正常退出，再依据 Inno Setup 的安装记录清理部署的文件、开始菜单快捷方式和安装注册表记录。普通卸载会删除具有 Ara 归属标记的 `%APPDATA%\Ara\desktop-settings.json`。选择「清除本机配置和设备身份」会同时删除安装目录下的 `ara.toml` 和默认 `%APPDATA%\Ara\identity.key`。重装后 Ara 会生成新的设备公钥。无人值守卸载可用 `/VERYSILENT`，同时指定 `/CLEARLOCALDATA` 才会清除这两项。
+
+发送源文件、收件、断点续传数据、日志、验证文件和自定义语言包保留原位，包括用户保存到安装根目录的日志。旧版留下的昵称、验证文件路径指针和 CLI 共用的房间快照保留在用户资料目录。「已安装的应用」启动的卸载器会写入详细日志，清理失败时可查到路径和 Windows 错误。
 
 ## 安装（离线优先，不依赖装 Rust）
 
@@ -33,10 +45,10 @@ ARA_PREFIX=~/ara-bin bash scripts/install.sh target/dist/ara
 ARA_PREFIX=~/ara-bin bash scripts/install.sh --server target/dist/ara-x86_64-unknown-linux-musl.tar.gz
 
 # Windows PowerShell：装到用户目录，无需管理员；网卡功能才需要管理员
-powershell -File scripts/install.ps1 -Source target\dist\ara
+powershell -File scripts/install.ps1 -Source target\dist\Ara-Setup-x64.exe
 ```
 
-`install.sh` 无参数时从 `${ARA_MIRROR}/<ARA_ASSET>` 下载，默认镜像为 ghfast.top 代理 GitHub Releases，`install.ps1` 同理（`-Mirror`）。镜像与 asset 名都可用环境变量/参数覆盖；**当前仓库尚未发布 Release assets**，联网安装需先把产物托管到可达地址并设 `ARA_MIRROR`。
+`install.sh` 无参数时从 `${ARA_MIRROR}/<ARA_ASSET>` 下载，默认镜像为 ghfast.top 代理 GitHub Releases，`install.ps1` 同理（`-Mirror`）。也可以从 [GitHub Releases](https://github.com/srf-27/Ara/releases/latest) 直接下载，再将本地文件路径传给安装脚本。
 
 ## 验证
 
@@ -50,5 +62,4 @@ ARA_PREFIX=/tmp/ara-test bash scripts/install.sh target/dist/ara && /tmp/ara-tes
 
 ## 已知限制
 
-- 预编译二进制未发布到线上；联网安装路径只有下载+解压逻辑，未做外网连通验证。
 - 未做服务化（systemd / Windows 服务）与自动升级，需要时再加。

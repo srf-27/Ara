@@ -4,6 +4,26 @@
 
 数据面 WireGuard 加密，路径优先级：**UDP 直连/打洞（IPv6 优先）→ TCP 直连 → peer 一跳中继 → 服务器中继兜底**。一台 1~3M 带宽的小设备只做控制面（信令 + STUN + 打洞协调）+ 中继兜底，数据面尽量直连。
 
+## 下载
+
+### Server（信令服务端）
+
+- Linux x64 下载 [Linux 压缩包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz)，解压后运行 `./ara/ara-server --help`。
+- Windows x64 下载 [Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz)，解压后在 PowerShell 运行 `.\ara\ara-server.exe --help`。
+
+### Client（命令行客户端）
+
+- Linux x64 下载 [Linux 压缩包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-unknown-linux-musl.tar.gz)，解压后运行 `./ara/ara --help`。
+- Windows x64 下载 [Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz)，解压后在 PowerShell 运行 `.\ara\ara.exe --help`。保留同目录的 `wintun.dll`。
+- 查看房间可以用普通权限。创建虚拟网卡时，Windows 需要管理员权限，Linux 需要 root 权限。
+
+### GUI（Windows 桌面客户端）
+
+- Windows 10 2004 及更新版本的 x64 用户下载 [Ara-Setup-x64.exe](https://github.com/srf-27/Ara/releases/latest/download/Ara-Setup-x64.exe)。双击离线安装，然后从开始菜单打开「Ara」。安装器也包含 CLI 和服务端程序。
+- 便携使用时，将 [Windows 便携包](https://github.com/srf-27/Ara/releases/latest/download/ara-x86_64-pc-windows-msvc.tar.gz) 完整解压后运行 `ara\ara-gui.exe`。
+
+[最新发行版](https://github.com/srf-27/Ara/releases/latest) 提供源码归档。
+
 ## 架构
 
 ```
@@ -21,29 +41,23 @@
 
 ## 构建
 
-Windows x64 用户可以双击 `Ara-Setup-x64.exe` 离线安装。 [安装器构建步骤](docs/packaging.md#windows-x64-安装器)
-
-```sh
-cargo build --release --locked --workspace  # Windows
-# Linux: cargo build --release --locked -p ara -p ara-server
-```
-
-产物包含客户端 `ara`、服务端 `ara-server` 和 Windows 桌面端 `ara-gui.exe`。创建虚拟网卡需要 Windows 管理员权限或 Linux root。安装步骤见 [打包说明](docs/packaging.md)。
+- Linux 构建 CLI 和服务端使用 `cargo build --release --locked -p ara -p ara-server`。
+- Windows 构建 GUI、CLI 和服务端使用 `pwsh -File scripts/build-windows.ps1`。工具链与 Inno Setup 安装器选项见 [打包说明](docs/packaging.md)。
 
 ## 快速开始
 
 在信令服务器的同一工作目录生成验证文件并启动 WSS。将 `vpn.example.com` 换成客户端实际访问的域名或 IP，放行 TCP 和 UDP 23947。
 
 ```sh
-./ara-server gen-access --server vpn.example.com:23947 > access.json.client
+./ara-server gen-access --server vpn.example.com:23947
 ./ara-server --port 23947 --tls --tls-host vpn.example.com
 ```
 
-通过可信渠道把 `access.json.client` 交给成员。它包含访问令牌和固定证书。Windows GUI 启动时保留管理员权限提示。取消后仍可打开服务器页。导入验证文件并点击「连接服务器」，验证成功后进入房间大厅。退出当前房间后才能创建或加入另一间。CLI 以管理员或 root 启动，创建者公布生成的房号并单独分享房间密码。
+通过可信渠道把生成的 `access-file.json` 交给成员。它包含访问令牌和固定证书。服务端的 `access.json` 和密钥留在服务端。Windows GUI 可在启动时选择「浏览房间」，选择「服务器验证文件」后点击「连接并查看房间」。在大厅更换配置时，进入「服务器设置」并点击「应用服务器设置」。退出当前房间后才能创建或加入另一间。CLI 以管理员或 root 启动房间会话。创建者公布生成的房号并单独分享房间密码。
 
 ```sh
-ara up --access access.json.client --create --password '<房间密码>'
-ara up --access access.json.client --room '<房间号>' --password '<房间密码>'
+ara up --access access-file.json --create --password '<房间密码>'
+ara up --access access-file.json --room '<房间号>' --password '<房间密码>'
 ```
 
 ### 局域网与离线直连
@@ -59,7 +73,7 @@ ara up --access access.json.client --room '<房间号>' --password '<房间密�
 ## 源码导航
 
 - [客户端命令行](ara/src/cli/mod.rs) 负责参数和命令入口，[信令与离线直连](ara/src/client/mod.rs) 负责会话，[数据面](ara/src/engine/mod.rs) 处理网络包和传输路径，[文件收发](ara/src/transfer/mod.rs) 维护传输协议与落盘。
-- [桌面端](ara-gui/src/app/mod.rs) 管理应用状态和会话，[界面](ara-gui/src/app/ui/mod.rs) 按服务器、房间、直连、传输和日志组织。Windows 提权与托盘位于 [平台模块](ara-gui/src/platform.rs)。
+- [Windows 桌面界面](ara-gui/windows/README.md) 使用 WinUI 3，通过 [Rust 桥接](ara-gui/src/app/bridge.rs) 驱动 [桌面端会话](ara-gui/src/app/mod.rs)。
 - [服务端房间状态](ara-server/src/state/mod.rs) 负责成员、权限与空房清理，[运行时](ara-server/src/runtime/mod.rs) 处理信令和中继，[快照](ara-server/src/snapshot.rs) 供管理命令查看房间分配。
 
 ## 测试
